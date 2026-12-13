@@ -2,43 +2,127 @@
 //! Showing a secondary conversation never changes the active main thread.
 use super::*;
 use crate::app::Draft;
+use crate::locale::{message, tr};
+
+// T3 composerTrigger.parseSideChatCommand + model.trimMessageText. Keep the
+// indentation of code on subsequent lines, but not slash commands or one-liners.
+fn side_prompt(text: &str) -> Option<&str> {
+    // ECMAScript includes BOM as whitespace, but not the Unicode NEL character.
+    fn space(c: char) -> bool {
+        c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+    }
+    let text = text.trim_matches(space);
+    let (keyword, rest) = text.split_at(text.find(space).unwrap_or(text.len()));
+    if !is_side_keyword(keyword) {
+        return None;
+    }
+    let body = rest.trim_start_matches(space);
+    let command = body
+        .split(space)
+        .next()
+        .and_then(|first| first.strip_prefix('/'))
+        .is_some_and(|token| !token.is_empty() && !token.contains('/'));
+    if body.contains('\n') && !command {
+        let leading = &rest[..rest.len() - body.len()];
+        if let Some(newline) = leading.rfind('\n') {
+            return Some(&rest[newline + 1..]);
+        }
+    }
+    Some(body)
+}
+
+fn is_side_keyword(keyword: &str) -> bool {
+    keyword.eq_ignore_ascii_case("/side") || keyword.eq_ignore_ascii_case("/btw")
+}
 
 #[derive(Default)]
 pub struct Related {
     target: String,
     detail: Value,
     draft: Option<(String, Draft)>,
-    pending: Option<(String, bool, Option<String>)>,
+    pending: Option<PendingFork>,
     ask: Answers,
+}
+
+struct PendingFork {
+    target: String,
+    side: bool,
+    quote: Option<String>,
     slash: Option<Draft>,
 }
 
 impl Related {
     pub fn cancel_pending(&mut self) {
         self.pending = None;
-        self.slash = None;
     }
-}
 
-impl App {
-    pub fn fork_thread(&mut self, side: bool, run: Option<String>, draft: Option<String>) {
-        if self.jobs.busy(Job::Fork) {
-            return;
-        }
-        if !side {
-            self.related.slash = None;
-        }
-        if !side && self.tools.dirty() {
-            self.error = Some("분기 전에 편집한 파일을 저장해 주세요.".into());
-            return;
+    // The command is still an unsent draft until its matching reply succeeds.
+    fn begin_fork(
+        &mut self,
+        source: &str,
+        side: bool,
+        run: Option<String>,
+        quote: Option<String>,
+        slash: Option<&Draft>,
+        dirty: bool,
+    ) -> Result<Value, String> {
+        if !side && dirty {
+            return Err(tr(
+                "Save the edited file before forking.",
+                "분기 전에 편집한 파일을 저장해 주세요.",
+            )
+            .into());
         }
         let target = id();
         let point = run
             .map(|r| json!({"type":"run","runId":r}))
             .unwrap_or_else(|| json!({"type":"latest_stable"}));
-        self.command(Job::Fork,json!({"type":"thread.fork","createdBy":"user","creationSource":"web",
-            "sourceThreadId":self.thread,"targetThreadId":target,"sourcePoint":point,"sideChat":side}));
-        self.related.pending = Some((target, side, draft));
+        let command = json!({"type":"thread.fork","createdBy":"user","creationSource":"web",
+            "sourceThreadId":source,"targetThreadId":target,"sourcePoint":point,"sideChat":side});
+        self.pending = Some(PendingFork {
+            target,
+            side,
+            quote,
+            slash: slash.cloned(),
+        });
+        Ok(command)
+    }
+
+    fn confirmed(&mut self, current: &Draft) -> Option<PendingFork> {
+        // Never move the user's editor away from an intervening edit. Side chats
+        // leave the main view in place and already check equality before clearing.
+        self.pending
+            .take()
+            .filter(|p| p.side || p.slash.as_ref().is_none_or(|sent| sent == current))
+    }
+}
+
+impl App {
+    pub fn fork_thread(&mut self, side: bool, run: Option<String>, draft: Option<String>) {
+        self.request_fork(side, run, draft, false);
+    }
+
+    fn request_fork(
+        &mut self,
+        side: bool,
+        run: Option<String>,
+        quote: Option<String>,
+        slash: bool,
+    ) {
+        if self.jobs.busy(Job::Fork) {
+            return;
+        }
+        match self.related.begin_fork(
+            &self.thread,
+            side,
+            run,
+            quote,
+            slash.then_some(&self.draft),
+            !side && self.tools.dirty(),
+        ) {
+            Ok(cmd) => self.command(Job::Fork, cmd),
+            Err(reason) => self.error = Some(reason),
+        }
     }
 
     pub fn related_menu(&mut self, ui: &mut Ui) {
@@ -46,7 +130,7 @@ impl App {
         let parent = lineage["parentThreadId"].as_str().map(String::from);
         let can_side = lineage["sideChat"] != true && lineage["relationshipToParent"] != "subagent";
         let can_merge = lineage["relationshipToParent"] == "fork";
-        if can_side && ui.button("새 사이드 채팅").clicked() {
+        if can_side && ui.button(tr("New side chat", "새 사이드 채팅")).clicked() {
             self.fork_thread(true, None, None);
             ui.close();
         }
@@ -58,28 +142,41 @@ impl App {
             .collect::<Vec<_>>();
         let mut selected = None;
         if !children.is_empty() {
-            ui.menu_button(format!("사이드 채팅 {}개", children.len()), |ui| {
-                for row in children {
-                    if ui.button(s(row, "title")).clicked() {
-                        selected = Some(s(row, "id").to_owned());
-                        ui.close();
+            ui.menu_button(
+                message!("Side chats ({})", "사이드 채팅 {}개", children.len()),
+                |ui| {
+                    for row in children {
+                        if ui.button(s(row, "title")).clicked() {
+                            selected = Some(s(row, "id").to_owned());
+                            ui.close();
+                        }
                     }
-                }
-            });
+                },
+            );
         }
         if let Some(next) = selected {
             self.show_side(next);
         }
-        if ui.button("현재 대화 분기").clicked() {
+        if ui.button(tr("Fork thread", "현재 대화 분기")).clicked() {
             self.fork_thread(false, None, None);
             ui.close();
         }
         if let Some(parent) = parent {
-            if ui.button("원래 대화 열기").clicked() {
+            if ui
+                .button(tr("Open original thread", "원래 대화 열기"))
+                .clicked()
+            {
                 self.switch(self.project.clone(), parent.clone());
                 ui.close();
             }
-            if can_merge && ui.button("원래 대화에 결과 추가").clicked() {
+            if can_merge
+                && ui
+                    .button(tr(
+                        "Add results to original thread",
+                        "원래 대화에 결과 추가",
+                    ))
+                    .clicked()
+            {
                 self.merge_into(&self.thread.clone(), &parent);
                 ui.close();
             }
@@ -93,15 +190,15 @@ impl App {
             .take_while(|v| v["visibility"] == "inherited");
         let n = inherited.clone().count();
         if n > 0 {
-            egui::CollapsingHeader::new(format!("분기 전 대화 · {n}개"))
+            egui::CollapsingHeader::new(message!("Before the fork · {n}", "분기 전 대화 · {n}개"))
                 .id_salt(("before-fork", &self.thread))
                 .show(ui, |ui| {
                     for record in inherited {
                         let item = &record["item"];
                         ui.strong(if item["type"] == "user_message" {
-                            "나"
+                            tr("You", "나")
                         } else {
-                            "도우미"
+                            tr("Assistant", "도우미")
                         });
                         ui.label(s(item, "text"));
                     }
@@ -113,7 +210,10 @@ impl App {
         {
             chip(
                 ui,
-                "분기된 대화의 내용을 다음 메시지에 포함합니다",
+                tr(
+                    "The next message will include the forked conversation.",
+                    "분기된 대화의 내용을 다음 메시지에 포함합니다",
+                ),
                 accent(),
             );
         }
@@ -126,23 +226,25 @@ impl App {
             }
             return;
         }
-        if let Some((target, side, quote)) = self.related.pending.take() {
+        if let Some(PendingFork {
+            target,
+            side,
+            quote,
+            slash,
+        }) = self.related.confirmed(&self.draft)
+        {
             if side {
-                let slash = self.related.slash.take();
                 if let Some(slash) = slash {
+                    let Some(prompt) = side_prompt(&slash.text) else {
+                        return;
+                    };
                     if self.draft == slash {
                         self.draft = Default::default();
                     }
-                    let text = slash
-                        .text
-                        .trim_start()
-                        .split_once(char::is_whitespace)
-                        .map(|(_, s)| s.trim().to_owned())
-                        .unwrap_or_default();
                     self.drafts.insert(
                         target.clone(),
                         Draft {
-                            text,
+                            text: prompt.to_owned(),
                             attachments: slash.attachments,
                         },
                     );
@@ -155,32 +257,53 @@ impl App {
                     self.show_side(target);
                 }
             } else {
+                let source = self.thread.clone();
                 self.switch(self.project.clone(), target);
+                // switch may refuse (e.g. a file became dirty during the request).
+                if self.thread != source
+                    && let Some(sent) = slash
+                    && let Some(saved) = self.drafts.get_mut(&source)
+                    && *saved == sent
+                {
+                    saved.text.clear();
+                }
             }
         }
     }
 
     pub(super) fn side_slash(&mut self) -> bool {
-        let Some(cmd) = self.draft.text.split_whitespace().next() else {
-            return false;
-        };
-        if !matches!(cmd, "/side" | "/btw" | "/fork") {
-            return false;
+        let side = side_prompt(&self.draft.text).is_some();
+        if !side {
+            match self.draft.text.split_whitespace().next() {
+                Some("/fork") => {}
+                // Never redirect an ambiguous legacy side command to the main thread.
+                Some(keyword) if is_side_keyword(keyword) => {
+                    self.error = Some(
+                        tr(
+                            "Use spaces or line breaks around the side chat command.",
+                            "사이드 채팅 명령 앞뒤에 일반 공백이나 줄바꿈을 사용해 주세요.",
+                        )
+                        .into(),
+                    );
+                    return true;
+                }
+                _ => return false,
+            }
         }
         if self.jobs.busy(Job::Fork) || self.jobs.busy(Job::SideSend) {
             return true;
         }
-        if cmd == "/fork" {
-            if self.draft.text.trim() != "/fork" {
-                self.error = Some("대화를 분기하려면 /fork만 입력하세요.".into());
-                return true;
-            }
-            self.fork_thread(false, None, None);
-            self.draft.text.clear();
-        } else {
-            self.related.slash = Some(self.draft.clone());
-            self.fork_thread(true, None, None);
+        if !side && self.draft.text.trim() != "/fork" {
+            self.error = Some(
+                tr(
+                    "Type /fork on its own to fork this thread.",
+                    "대화를 분기하려면 /fork만 입력하세요.",
+                )
+                .into(),
+            );
+            return true;
         }
+        self.request_fork(side, None, None, true);
         true
     }
 
@@ -291,15 +414,18 @@ impl App {
                     }
                 });
             if button(ui, Icon::Plus, "", false)
-                .on_hover_text("새 사이드 채팅")
+                .on_hover_text(tr("New side chat", "새 사이드 채팅"))
                 .clicked()
             {
                 self.fork_thread(true, None, None);
             }
-            open = ui.small_button("열기").clicked();
+            open = ui.small_button(tr("Open", "열기")).clicked();
             merge = ui
-                .small_button("대화에 추가")
-                .on_hover_text("이 대화의 결과를 다음 본문 요청과 함께 전달")
+                .small_button(tr("Add to thread", "대화에 추가"))
+                .on_hover_text(tr(
+                    "Include this result with the next message in the main thread",
+                    "이 대화의 결과를 다음 본문 요청과 함께 전달",
+                ))
                 .clicked();
         });
         if let Some(next) = selected {
@@ -336,14 +462,14 @@ impl App {
                 if rows(p, "messages").is_empty() {
                     caption(
                         ui,
-                        "원래 대화를 바탕으로 질문하세요. 내용은 이곳에만 기록됩니다.",
+                        tr("Ask a follow-up about the original thread. Your messages stay in this side chat.","원래 대화를 바탕으로 질문하세요. 내용은 이곳에만 기록됩니다."),
                     );
                 }
                 for item in rows(p, "turnItems") {
                     match s(item, "type") {
                         "user_message" => {
                             ui.separator();
-                            ui.strong("나");
+                            ui.strong(tr("You","나"));
                             ui.label(s(item, "text"));
                         }
                         "assistant_message" => {
@@ -376,23 +502,23 @@ impl App {
             egui::TextEdit::multiline(&mut d.text)
                 .desired_width(f32::INFINITY)
                 .desired_rows(3)
-                .hint_text("사이드 채팅에 질문하세요"),
+                .hint_text(tr("Ask in side chat", "사이드 채팅에 질문하세요")),
         );
         let mut send = response.has_focus()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
         let enabled = !self.jobs.busy(Job::SideSend)
             && (!d.text.trim().is_empty() || !d.attachments.is_empty());
         ui.horizontal_wrapped(|ui| {
-            if running && button(ui, Icon::Stop, "중지", false).clicked() {
+            if running && button(ui, Icon::Stop, tr("Stop", "중지"), false).clicked() {
                 self.side_command(Job::Mutate, json!({"type":"thread.stop"}));
             }
             if ui
                 .add_enabled(
                     enabled,
                     egui::Button::new(if running {
-                        "대기열에 추가"
+                        tr("Queue", "대기열에 추가")
                     } else {
-                        "전송"
+                        tr("Send", "전송")
                     }),
                 )
                 .clicked()
@@ -405,3 +531,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -159,17 +159,28 @@ impl Inbox {
             } else if self.filtered() {
                 self.filter_label()
             } else {
-                "Code · Rust".into()
+                "Athena".into()
             };
             let controls = 1 + usize::from(filtering) + usize::from(count > 0);
             let width = (ui.available_width() - (ICON + GAP) * controls as f32).max(1.);
             let (rect, brand) = ui.allocate_exact_size(vec2(width, BAR), Sense::hover());
             let p = ui.painter().with_clip_rect(rect);
+            // The fork uses its own 20pt mark before the home wordmark.
+            // Search/archive and active filter titles keep the full lane.
+            let show_mark = filtering && !self.filtered() && width >= 60.;
+            if show_mark {
+                p.image(
+                    logo,
+                    Rect::from_min_size(rect.left_center() + vec2(10., -10.), vec2(20., 20.)),
+                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            }
             p.text(
-                rect.left_center() + vec2(5., 0.),
+                rect.left_center() + vec2(if show_mark { 34. } else { 5. }, 0.),
                 Align2::LEFT_CENTER,
                 &title,
-                FontId::proportional(15.),
+                FontId::proportional(if show_mark { 14. } else { 15. }),
                 Color32::WHITE,
             );
             brand.on_hover_ui(|ui| {

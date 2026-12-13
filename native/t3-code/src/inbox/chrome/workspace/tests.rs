@@ -10,6 +10,8 @@ struct Driver {
     generation: u64,
     hidden: bool,
     inline: bool,
+    #[cfg(feature = "athena-preview")]
+    outputs: Option<egui::Id>,
     project: Value,
     thread: Value,
     config: Value,
@@ -71,6 +73,8 @@ impl Driver {
                                 hidden: self.hidden,
                                 panel: self.active,
                                 previous: self.previous,
+                                #[cfg(feature = "athena-preview")]
+                                outputs: self.outputs,
                                 inline: self.inline.then(|| {
                                     details::Toggle::for_thread(ctx, egui::Id::new("one-thread"))
                                 }),
@@ -93,6 +97,9 @@ impl Driver {
     }
     fn title(&self) -> &Response {
         &self.bar.as_ref().unwrap().title
+    }
+    fn outputs(&self) -> &Response {
+        &self.bar.as_ref().unwrap().outputs
     }
     fn pointer(&mut self, pos: Pos2, pressed: bool) -> FullOutput {
         self.frame(vec![
@@ -317,4 +324,244 @@ fn switching_inline_mode_during_a_press_cannot_open_the_adjacent_tool() {
     d.frame(vec![]);
     d.pointer(files, false);
     assert!(d.hits.is_empty());
+}
+
+#[test]
+fn outputs_reserve_a_compact_slot_without_moving_the_window_controls() {
+    use crate::locale::{Language, activate};
+    let mut d = Driver::new();
+    d.thread["title"] = json!("동일 이름 ".repeat(90));
+    d.project["title"] = json!("Project · ".repeat(32));
+    for (language, title) in [(Language::English, "Outputs"), (Language::Korean, "결과물")] {
+        activate(language);
+        for dark in [false, true] {
+            apply(&d.ctx, dark, [61, 91, 203]);
+            for (w, hidden) in [
+                (1440., false),
+                (1024., false),
+                (1023., false),
+                (720., false),
+                (532., false),
+                (280., true),
+            ] {
+                d.width = w;
+                d.hidden = hidden;
+                let out = d.frame(vec![]);
+                let rect = d.outputs().rect;
+                assert_eq!(rect.height(), 28.);
+                assert_eq!(rect.center().y, 26.);
+                assert_eq!(rect.right(), w - 116.);
+                assert!(rect.left() > d.title().rect.right());
+                assert_eq!(
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()==title)),
+                    w >= 1024.
+                );
+                if w >= 1024. {
+                    assert!(rect.contains(position(&out, title)));
+                } else {
+                    assert_eq!(rect.width(), 28.);
+                }
+                assert!(!d.outputs().enabled());
+                assert!(
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape,Shape::Path(path)
+                    if path.points.len()>=8 && path.points.iter().all(|p| rect.contains(*p))))
+                );
+                assert!(out.shapes.iter().all(
+                    |s| !matches!(&s.shape,Shape::Text(t) if t.galley.text().contains("private-"))
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn disconnected_or_unavailable_outputs_have_an_explanation_and_cannot_toggle() {
+    use crate::locale::{Language, activate};
+    for (language, note) in [
+        (
+            Language::English,
+            if cfg!(feature = "athena-preview") {
+                "Sample preview unavailable"
+            } else {
+                "Research engine disconnected"
+            },
+        ),
+        (
+            Language::Korean,
+            if cfg!(feature = "athena-preview") {
+                "예시 미리보기를 사용할 수 없습니다"
+            } else {
+                "연구 엔진 연결 안 됨"
+            },
+        ),
+    ] {
+        let mut d = Driver::new();
+        d.ctx
+            .style_mut(|style| style.interaction.tooltip_delay = 0.);
+        activate(language);
+        d.frame(vec![Event::PointerGone]);
+        let pt = d.outputs().rect.center();
+        assert!(!d.outputs().enabled());
+        d.frame(vec![Event::PointerMoved(pt)]);
+        for _ in 0..6 {
+            d.frame(vec![]);
+        }
+        let out = d.frame(vec![]);
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text().contains(note))),
+            "missing {note}"
+        );
+        d.click(pt);
+        assert!(d.hits.is_empty() && !d.menu);
+        d.title().request_focus();
+        d.key(Key::Tab);
+        assert!(!d.outputs().has_focus());
+    }
+}
+
+#[cfg(feature = "athena-preview")]
+mod sample {
+    use super::*;
+    use crate::locale::{Language, activate};
+    use egui::Id;
+
+    fn ready() -> Driver {
+        let mut d = Driver::new();
+        activate(Language::English);
+        d.thread["projectId"] = d.project["id"].clone();
+        d.outputs = Some(Id::new("sample-visit"));
+        d.frame(vec![]);
+        d
+    }
+
+    #[test]
+    fn preview_reaches_a_sample_by_pointer_and_keyboard_and_reports_pressed_state() {
+        let mut d = ready();
+        let p = d.outputs().rect.center();
+        assert!(d.outputs().enabled());
+        let out = d.click(p);
+        assert!(d.hits == [Panel::AthenaPreview]);
+        assert!(out.platform_output.events.iter().any(|e| {
+            let info = e.widget_info();
+            info.selected == Some(false)
+                && info
+                    .label
+                    .as_deref()
+                    .is_some_and(|v| v.contains("sample preview") && v.contains("disconnected"))
+        }));
+        d.active = Panel::AthenaPreview;
+        d.frame(vec![Event::PointerGone]);
+        d.title().request_focus();
+        d.key(Key::Tab);
+        assert!(d.outputs().has_focus());
+        let id = d.outputs().id;
+        activate(Language::Korean);
+        d.frame(vec![]);
+        assert_eq!(d.outputs().id, id);
+        let out = d.key(Key::Enter);
+        assert!(out.platform_output.events.iter().any(|e| {
+            let info = e.widget_info();
+            info.selected == Some(true)
+                && info.label.as_deref() == Some("결과물 · 예시 미리보기 닫기")
+        }));
+        assert!(d.hits == [Panel::AthenaPreview, Panel::AthenaPreview]);
+        d.key(Key::Tab);
+        assert!(named(&d.key(Key::Enter), "대화 세부정보 및 도구"));
+        d.key(Key::Escape);
+        d.frame(vec![]);
+        let out = d.click(pos2(997., 26.));
+        assert!(named(&out, "오른쪽 패널 · 결과물 닫기"));
+        assert!(d.hits == [Panel::AthenaPreview; 3]);
+    }
+
+    #[test]
+    fn another_visit_account_panel_or_layout_never_inherits_the_press() {
+        for change in 0..9 {
+            let mut d = ready();
+            let p = d.outputs().rect.center();
+            d.pointer(p, true);
+            match change {
+                0 => d.generation += 1,
+                1 => d.config["environment"]["environmentId"] = json!("other-env"),
+                2 => d.thread["id"] = json!("other-thread"),
+                3 => d.project["id"] = json!("other-project"),
+                4 => d.outputs = Some(Id::new("other-account-clock")),
+                5 => d.outputs = None,
+                6 => d.active = Panel::Terminal,
+                7 => d.width = 920.,
+                _ => d.active = Panel::AthenaPreview,
+            }
+            d.pointer(p, false);
+            d.frame(vec![]);
+            assert!(d.hits.is_empty() && !d.menu, "change {change}");
+        }
+    }
+
+    #[test]
+    fn preview_tracks_the_resized_panel_without_stealing_the_last_two_controls() {
+        let mut d = ready();
+        d.active = Panel::AthenaPreview;
+        for width in [408., 345., 299.] {
+            let rect = Rect::from_min_size(pos2(1024. - width, 52.), vec2(width, 408.));
+            d.ctx.data_mut(|data| {
+                data.insert_persisted(
+                    Id::new("athena-outputs"),
+                    egui::containers::panel::PanelState { rect },
+                )
+            });
+            let out = d.frame(vec![]);
+            assert_eq!(d.outputs().rect.right(), rect.left() - 60.);
+            assert!(position(&out, "Athena · Preview").x > rect.left());
+            assert!(named(&d.click(pos2(933., 26.)), "Expand panel"));
+            assert!(d.bar.as_ref().unwrap().expand_outputs);
+            assert!(d.hits.is_empty());
+            assert!(d.title().rect.right() < d.outputs().rect.left());
+            assert!(d.outputs().rect.contains(position(&out, "Outputs")));
+            assert!(named(
+                &d.click(pos2(rect.left() - 27., 26.)),
+                "Thread details and tools"
+            ));
+            d.key(Key::Escape);
+            d.frame(vec![]);
+            assert!(named(&d.click(pos2(965., 26.)), "Terminal"));
+            assert!(named(
+                &d.click(pos2(997., 26.)),
+                "Close right panel · Outputs"
+            ));
+            assert!(d.hits == [Panel::Terminal, Panel::AthenaPreview]);
+            d.hits.clear();
+        }
+        d.width = 532.;
+        d.frame(vec![]);
+        assert!(d.title().rect.right() < d.outputs().rect.left());
+        assert!(d.outputs().rect.left() > 256.);
+    }
+
+    #[test]
+    fn focus_loss_and_autorepeat_do_not_retoggle_outputs() {
+        let mut d = ready();
+        let key = |key, pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        d.outputs().request_focus();
+        // egui derives repeat from key state, not the incoming repeat flag.
+        d.frame(vec![key(Key::Enter, true)]);
+        assert!(d.hits == [Panel::AthenaPreview]);
+        d.frame(vec![key(Key::Enter, true)]);
+        assert!(d.hits == [Panel::AthenaPreview]);
+        d.frame(vec![key(Key::Enter, false)]);
+        d.outputs().request_focus();
+        d.frame(vec![Event::WindowFocused(false), key(Key::Space, true)]);
+        assert!(d.hits == [Panel::AthenaPreview]);
+    }
 }

@@ -1,5 +1,6 @@
 //! Provider usage, connector settings and manual account actions.
 use super::*;
+use crate::locale::{message, tr};
 use forms::{card, date};
 use zeroize::Zeroize;
 
@@ -8,13 +9,51 @@ pub struct Accounts {
     limits: bool,
     edit: Option<Source>,
     confirm: Value,
-    notice: String,
+    notice: Option<Notice>,
     error: String,
     report: Option<String>,
     send: bool,
-    result: String,
+    result: Option<Notice>,
     modes: Value,
 }
+
+// Render local copy in the current window language, even if it changed after
+// a reply arrived. Never use server warnings, errors or IDs as translation keys.
+enum Notice {
+    Saved,
+    Reset {
+        english: &'static str,
+        korean: &'static str,
+        warning: String,
+    },
+    Sent(String),
+    Error(String),
+}
+
+impl Notice {
+    fn show(&self, ui: &mut Ui) {
+        match self {
+            Self::Saved => {
+                ui.label(tr("Usage settings saved.", "사용량 설정을 저장했습니다."));
+            }
+            Self::Reset {
+                english,
+                korean,
+                warning,
+            } => {
+                ui.label(format!("{} {warning}", tr(english, korean)));
+            }
+            Self::Sent(id) => {
+                ui.label(message!("Sent · {id}", "전송 완료 · {id}"));
+            }
+            Self::Error(error) if !error.is_empty() => {
+                ui.label(error);
+            }
+            Self::Error(_) => {}
+        }
+    }
+}
+
 impl Accounts {
     pub fn leave(&mut self) {
         self.edit = None;
@@ -26,7 +65,7 @@ impl Accounts {
     pub fn reset_thread(&mut self) {
         self.report = None;
         self.send = false;
-        self.result.clear();
+        self.result = None;
         self.modes = Value::Null;
     }
     pub fn blocked(&self, mode: &str) -> Option<&'static str> {
@@ -34,10 +73,22 @@ impl Accounts {
             .iter()
             .find(|v| v["mode"] == mode)?;
         Some(match s(rule, "reason") {
-            "managed-settings" => "관리자 설정에서 차단한 모드입니다.",
-            "user-settings" => "Claude 사용자 설정에서 차단한 모드입니다.",
-            "project-settings" => "프로젝트 설정에서 차단한 모드입니다.",
-            _ => "현재 폴더에서 사용할 수 없습니다.",
+            "managed-settings" => tr(
+                "Your administrator blocked this mode.",
+                "관리자 설정에서 차단한 모드입니다.",
+            ),
+            "user-settings" => tr(
+                "Your Claude settings block this mode.",
+                "Claude 사용자 설정에서 차단한 모드입니다.",
+            ),
+            "project-settings" => tr(
+                "Project settings block this mode.",
+                "프로젝트 설정에서 차단한 모드입니다.",
+            ),
+            _ => tr(
+                "This mode is unavailable in the current folder.",
+                "현재 폴더에서 사용할 수 없습니다.",
+            ),
         })
     }
 }
@@ -94,9 +145,9 @@ impl Source {
             heading(
                 ui,
                 if self.existing {
-                    "사용량 서버 편집"
+                    tr("Edit usage source", "사용량 서버 편집")
                 } else {
-                    "사용량 서버 추가"
+                    tr("Add usage source", "사용량 서버 추가")
                 },
             );
             ui.horizontal_wrapped(|ui| {
@@ -108,29 +159,44 @@ impl Source {
                         self.config["kind"] = json!(kind);
                     }
                 }
-                forms::checkbox(ui, &mut self.config, "enabled", "사용");
+                forms::checkbox(ui, &mut self.config, "enabled", tr("Enabled", "사용"));
             });
             ui.add_space(6.);
-            ui.label("표시 이름");
-            forms::text(ui, &mut self.config, "label", "예. 개발팀", f32::INFINITY);
-            ui.label("서버 주소");
+            ui.label(tr("Display name", "표시 이름"));
+            forms::text(
+                ui,
+                &mut self.config,
+                "label",
+                tr("e.g. Development team", "예. 개발팀"),
+                f32::INFINITY,
+            );
+            ui.label(tr("Server URL", "서버 주소"));
             forms::text(ui, &mut self.config, "url", "https://…", f32::INFINITY);
             if self.config["kind"] == "cliproxy" {
                 caption(
                     ui,
-                    "관리 서버 주소와 관리 키를 입력하세요. 연결된 계정별 사용량을 조회합니다.",
+                    tr(
+                        "Enter the management server URL and key to see usage for each connected account.",
+                        "관리 서버 주소와 관리 키를 입력하세요. 연결된 계정별 사용량을 조회합니다.",
+                    ),
                 );
             } else {
                 caption(
                     ui,
-                    "버전 1의 사용량 JSON을 반환하는 주소를 입력하세요. 로컬 서버는 HTTP를 사용할 수 있습니다.",
+                    tr(
+                        "Enter a URL that returns usage data in JSON v1 format. Local servers can use HTTP.",
+                        "버전 1의 사용량 JSON을 반환하는 주소를 입력하세요. 로컬 서버는 HTTP를 사용할 수 있습니다.",
+                    ),
                 );
             }
             ui.horizontal_wrapped(|ui| {
-                ui.label("관리 키");
-                ui.checkbox(&mut self.reference, "비밀 참조");
+                ui.label(tr("Management key", "관리 키"));
+                ui.checkbox(
+                    &mut self.reference,
+                    tr("Use a secret reference", "비밀 참조"),
+                );
                 if !self.reference && self.hidden {
-                    ui.checkbox(&mut self.clear, "저장된 키 삭제");
+                    ui.checkbox(&mut self.clear, tr("Delete saved key", "저장된 키 삭제"));
                 }
             });
             if self.reference {
@@ -138,7 +204,7 @@ impl Source {
                     ui,
                     &mut self.config["managementKey"],
                     "provider",
-                    "비밀 제공자 ID",
+                    tr("Secret provider ID", "비밀 제공자 ID"),
                     f32::INFINITY,
                 );
                 forms::text(
@@ -155,9 +221,12 @@ impl Source {
                         .desired_width(f32::INFINITY)
                         .margin(egui::Margin::symmetric(9, 7))
                         .hint_text(if self.hidden && !self.clear {
-                            "비워 두면 저장된 키를 유지합니다."
+                            tr(
+                                "Leave blank to keep the saved key.",
+                                "비워 두면 저장된 키를 유지합니다.",
+                            )
                         } else {
-                            "관리 키"
+                            tr("Management key", "관리 키")
                         }),
                 );
             }
@@ -165,7 +234,7 @@ impl Source {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled_ui(!s(&self.config, "url").trim().is_empty(), |ui| {
-                        primary(ui, Icon::Check, "저장")
+                        primary(ui, Icon::Check, tr("Save", "저장"))
                     })
                     .inner
                     .clicked()
@@ -187,9 +256,9 @@ impl Source {
                 if self.existing
                     && ui
                         .button(if self.remove {
-                            "삭제 확인"
+                            tr("Confirm deletion", "삭제 확인")
                         } else {
-                            "삭제"
+                            tr("Delete", "삭제")
                         })
                         .clicked()
                 {
@@ -210,16 +279,23 @@ fn meter(ui: &mut Ui, limits: &Value) {
         let fraction =
             (window["usedPercent"].as_f64().unwrap_or_default() / 100.).clamp(0., 1.) as f32;
         let label = match s(window, "label") {
-            "Session" => "세션",
-            "Weekly" => "주간",
-            "Monthly" => "월간",
-            "Extra usage" => "추가 사용량",
+            "Session" => tr("Session", "세션"),
+            "Weekly" => tr("Weekly", "주간"),
+            "Monthly" => tr("Monthly", "월간"),
+            "Extra usage" => tr("Extra usage", "추가 사용량"),
             other => other,
         };
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!("{label}  ·  {:.0}% 사용", 100. * fraction));
+            ui.label(message!(
+                "{label}  ·  {:.0}% used",
+                "{label}  ·  {:.0}% 사용",
+                100. * fraction
+            ));
             if window["resetsAt"].is_string() {
-                caption(ui, &format!("{}에 초기화", date(&window["resetsAt"])));
+                caption(
+                    ui,
+                    &message!("Resets {}", "{}에 초기화", date(&window["resetsAt"])),
+                );
             }
         });
         ui.add(
@@ -234,21 +310,33 @@ fn meter(ui: &mut Ui, limits: &Value) {
         ui.add_space(4.);
     }
     if limits["zeroSpendCap"] == true {
-        caption(ui, "추가 지출 한도가 0으로 설정되어 있습니다.");
+        caption(
+            ui,
+            tr(
+                "The extra spending limit is set to zero.",
+                "추가 지출 한도가 0으로 설정되어 있습니다.",
+            ),
+        );
     }
     if let Some(reason) = limits["unavailable"]["reason"].as_str() {
         caption(
             ui,
             if reason == "probeFailed" {
-                "사용량을 불러오지 못했습니다."
+                tr("Could not load usage.", "사용량을 불러오지 못했습니다.")
             } else {
-                "이 계정은 구독 사용량을 제공하지 않습니다."
+                tr(
+                    "This account does not report subscription usage.",
+                    "이 계정은 구독 사용량을 제공하지 않습니다.",
+                )
             },
         );
     } else if rows(limits, "windows").is_empty() && limits["needsUsageAccess"] != true {
         caption(
             ui,
-            "표시할 한도가 없습니다. 새로고침으로 최신 정보를 확인하세요.",
+            tr(
+                "No limits to show. Refresh to check for updates.",
+                "표시할 한도가 없습니다. 새로고침으로 최신 정보를 확인하세요.",
+            ),
         );
     }
 }
@@ -273,9 +361,16 @@ fn reset_options(
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(format!("초기화 크레딧 {count}개"));
+        ui.label(if count == 1 {
+            tr("1 reset credit", "초기화 크레딧 1개").to_owned()
+        } else {
+            message!("{count} reset credits", "초기화 크레딧 {count}개")
+        });
         if credits["nextExpiresAt"].is_string() {
-            caption(ui, &format!("{} 만료", date(&credits["nextExpiresAt"])));
+            caption(
+                ui,
+                &message!("Expires {}", "{} 만료", date(&credits["nextExpiresAt"])),
+            );
         }
     });
     if !allow {
@@ -283,7 +378,9 @@ fn reset_options(
     }
     let mut choices = rows(credits, "options").to_owned();
     if choices.is_empty() {
-        choices.push(json!({"creditId":credits["nextCreditId"],"label":"한도 초기화"}));
+        choices.push(
+            json!({"creditId":credits["nextCreditId"],"label":tr("Reset limits", "한도 초기화")}),
+        );
     }
     ui.horizontal_wrapped(|ui| {
         for choice in choices {
@@ -292,12 +389,15 @@ fn reset_options(
                 request["creditId"] = choice["creditId"].clone();
             }
             if *confirm == request {
-                ui.colored_label(error_color(), "크레딧 1개를 사용합니다.");
-                if ui.button("사용 확인").clicked() {
+                ui.colored_label(
+                    error_color(),
+                    tr("This uses one reset credit.", "크레딧 1개를 사용합니다."),
+                );
+                if ui.button(tr("Use credit", "사용 확인")).clicked() {
                     *confirm = Value::Null;
                     *action = Some(Change::Consume(request));
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     *confirm = Value::Null;
                 }
             } else if ui.button(s(&choice, "label")).clicked() {
@@ -337,7 +437,7 @@ impl App {
         match job {
             Job::ModeLimits => state.modes = Value::Null,
             Job::CodexFeedback => {
-                state.result = error;
+                state.result = Some(Notice::Error(error));
                 state.send = false;
             }
             _ => state.error = error,
@@ -353,23 +453,32 @@ impl App {
             }
             Job::CodexFeedback => {
                 state.report = None;
-                state.result = format!("전송 완료 · {}", s(&data, "feedbackId"));
+                state.result = Some(Notice::Sent(s(&data, "feedbackId").to_owned()));
                 state.send = false;
                 return;
             }
             Job::UsageSettings => {
                 state.edit = None;
                 self.config["settings"] = data;
-                state.notice = "사용량 설정을 저장했습니다.".into();
+                state.notice = Some(Notice::Saved);
             }
             Job::UseReset => {
-                let outcome = match s(&data, "outcome") {
-                    "reset" => "사용 한도를 초기화했습니다.",
-                    "alreadyRedeemed" => "이미 사용한 크레딧입니다.",
-                    "nothingToReset" => "초기화할 한도가 없습니다.",
-                    _ => "남은 크레딧이 없습니다.",
+                let (english, korean) = match s(&data, "outcome") {
+                    "reset" => ("Usage limits reset.", "사용 한도를 초기화했습니다."),
+                    "alreadyRedeemed" => (
+                        "That credit was already redeemed.",
+                        "이미 사용한 크레딧입니다.",
+                    ),
+                    "nothingToReset" => {
+                        ("Nothing to reset right now.", "초기화할 한도가 없습니다.")
+                    }
+                    _ => ("No reset credits left.", "남은 크레딧이 없습니다."),
                 };
-                state.notice = format!("{outcome} {}", s(&data, "warning"));
+                state.notice = Some(Notice::Reset {
+                    english,
+                    korean,
+                    warning: s(&data, "warning").to_owned(),
+                });
                 self.refresh_accounts();
             }
             _ => {}
@@ -390,23 +499,26 @@ impl App {
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             if ui
-                .selectable_label(!state.limits, "대화별 소비량")
+                .selectable_label(!state.limits, tr("Usage by thread", "대화별 소비량"))
                 .clicked()
             {
                 state.leave();
             }
-            if ui.selectable_label(state.limits, "계정 한도").clicked() {
+            if ui
+                .selectable_label(state.limits, tr("Account limits", "계정 한도"))
+                .clicked()
+            {
                 state.limits = true;
             }
             if state.limits {
                 if state.edit.is_some() {
-                    if button(ui, Icon::Back, "목록", false).clicked() {
+                    if button(ui, Icon::Back, tr("Back", "목록"), false).clicked() {
                         state.edit = None;
                     }
                 } else if busy {
                     ui.spinner();
                 } else {
-                    if button(ui, Icon::Refresh, "새로고침", false).clicked() {
+                    if button(ui, Icon::Refresh, tr("Refresh", "새로고침"), false).clicked() {
                         action = Some(Change::Refresh);
                     }
                     let locked = policy.pinned("usageLimitSources");
@@ -414,7 +526,9 @@ impl App {
                         caption(ui, &policy.reason());
                     }
                     if ui
-                        .add_enabled_ui(!locked, |ui| button(ui, Icon::Plus, "서버 추가", false))
+                        .add_enabled_ui(!locked, |ui| {
+                            button(ui, Icon::Plus, tr("Add source", "서버 추가"), false)
+                        })
                         .inner
                         .clicked()
                     {
@@ -426,8 +540,8 @@ impl App {
         if !state.limits {
             return false;
         }
-        if !state.notice.is_empty() {
-            ui.label(&state.notice);
+        if let Some(notice) = &state.notice {
+            notice.show(ui);
         }
         if !state.error.is_empty() {
             ui.colored_label(error_color(), &state.error);
@@ -438,8 +552,8 @@ impl App {
                 if let Some(v)=source.draw(ui){action=Some(Change::Save(v));}
                 return;
             }
-            heading(ui,"제공자 사용 한도");
-            caption(ui,"새로고침하면 설치된 제공자와 연결한 사용량 서버에서 정보를 읽습니다.");
+            heading(ui,tr("Provider usage limits", "제공자 사용 한도"));
+            caption(ui,tr("Refresh checks installed providers and connected usage sources.", "새로고침하면 설치된 제공자와 연결한 사용량 서버에서 정보를 읽습니다."));
             for p in rows(&self.config,"providers"){
                 if p["installed"]!=true||p["enabled"]==false||!matches!(s(p,"driver"),"codex"|"claudeAgent"){continue;}
                 let instance=s(p,"instanceId");
@@ -453,7 +567,7 @@ impl App {
                     if p["driver"]=="claudeAgent"{
                         let mut profile=self.config["settings"]["providerInstances"][instance].clone();
                         let mut allow=profile["usageAccess"]=="allowed";
-                        if managed_checkbox(ui,&self.config,&format!("providerInstances.{instance}"), &mut allow,"이 계정에서 사용량 조회 허용"){
+                        if managed_checkbox(ui,&self.config,&format!("providerInstances.{instance}"), &mut allow,tr("Allow usage checks for this account", "이 계정에서 사용량 조회 허용")){
                             if !profile.is_object(){profile=json!({"driver":p["driver"]});}
                             profile["usageAccess"]=json!(if allow{"allowed"}else{"denied"});
                             action=Some(Change::Save(json!({"patch":{},"providerInstanceMutation":{
@@ -467,7 +581,7 @@ impl App {
                         !cfg!(target_os="macos")||p["driver"]!="claudeAgent",&mut state.confirm,&mut action);
                 }));
             }
-            heading(ui,"연결한 사용량 서버");
+            heading(ui,tr("Connected usage sources", "연결한 사용량 서버"));
             let mut any=false;
             for (name,cfg) in self.config["settings"]["usageLimitSources"].as_object().into_iter().flat_map(|v|v.iter()){
                 any=true;
@@ -478,10 +592,10 @@ impl App {
                         chip(ui,s(cfg,"kind"),muted());
                         caption(ui,s(cfg,"url"));
                         let locked=lock_note(ui,policy.setting(&format!("usageLimitSources.{name}")));
-                        if ui.add_enabled(!locked,egui::Button::new("편집")).clicked(){action=Some(Change::Edit(name.into(),cfg.clone()));}
+                        if ui.add_enabled(!locked,egui::Button::new(tr("Edit", "편집"))).clicked(){action=Some(Change::Edit(name.into(),cfg.clone()));}
                     });
-                    if cfg["enabled"]==false{caption(ui,"사용 안 함");return;}
-                    if snapshot.is_null(){caption(ui,"새로고침하여 한도 확인");return;}
+                    if cfg["enabled"]==false{caption(ui,tr("Disabled", "사용 안 함"));return;}
+                    if snapshot.is_null(){caption(ui,tr("Refresh to check limits", "새로고침하여 한도 확인"));return;}
                     if let Some(error)=snapshot["error"].as_str(){ui.colored_label(error_color(),error);}
                     for account in rows(snapshot,"quotaAccounts"){
                         ui.label(s(account,"label"));meter(ui,account);
@@ -499,11 +613,11 @@ impl App {
                     }
                 }));
             }
-            if !any{caption(ui,"HTTP 또는 CLIProxy 서버를 추가하면 여러 계정의 한도를 함께 볼 수 있습니다.");}
+            if !any{caption(ui,tr("Add an HTTP or CLIProxy source to see limits for multiple accounts together.", "HTTP 또는 CLIProxy 서버를 추가하면 여러 계정의 한도를 함께 볼 수 있습니다."));}
         });
         if let Some(change) = action {
             state.error.clear();
-            state.notice.clear();
+            state.notice = None;
             state.confirm = Value::Null;
             match change {
                 Change::Refresh => self.refresh_accounts(),
@@ -535,22 +649,63 @@ impl App {
         }
         let state = &mut self.settings.accounts;
         let mut upload = None;
-        ui.collapsing("Codex 문제 보고",|ui|{
-            if !state.result.is_empty(){ui.label(&state.result);}
-            if self.jobs.busy(Job::CodexFeedback){ui.spinner();return;}
-            ui.label(format!("현재 대화 · {}",s(&self.detail["thread"],"title")));
-            caption(ui,"선택한 Codex 대화의 식별자와 진단 로그, 입력한 설명을 OpenAI에 전송합니다. 로그에는 대화 내용과 프로젝트 정보가 포함될 수 있습니다.");
-            let message=state.report.get_or_insert_default();
-            if ui.add(egui::TextEdit::multiline(message).hint_text("어떤 문제가 있었나요?").desired_rows(2).desired_width(f32::INFINITY)).changed(){state.send=false;}
-            if ui.button(if state.send{"로그 포함 전송 확인"}else{"전송 검토"}).clicked(){
-                if state.send{
-                    let mut data=json!({"threadId":self.thread});
-                    if !message.trim().is_empty(){data["reason"]=json!(message.trim());}
-                    upload=Some(data);state.send=false;
-                }else{state.send=true;}
-            }
-            if state.send&&ui.button("취소").clicked(){state.send=false;}
-        });
+        egui::CollapsingHeader::new(tr("Report a Codex issue", "Codex 문제 보고"))
+            .id_salt("Codex 문제 보고")
+            .show(ui, |ui| {
+                if let Some(result) = &state.result {
+                    result.show(ui);
+                }
+                if self.jobs.busy(Job::CodexFeedback) {
+                    ui.spinner();
+                    return;
+                }
+                ui.label(message!(
+                    "Current thread · {}",
+                    "현재 대화 · {}",
+                    s(&self.detail["thread"], "title")
+                ));
+                caption(
+                    ui,
+                    tr(
+                        "This sends the selected Codex thread ID, diagnostic logs and your description to OpenAI. Logs may include conversation content and project information.",
+                        "선택한 Codex 대화의 식별자와 진단 로그, 입력한 설명을 OpenAI에 전송합니다. 로그에는 대화 내용과 프로젝트 정보가 포함될 수 있습니다.",
+                    ),
+                );
+                let message = state.report.get_or_insert_default();
+                if ui
+                    .add(
+                        egui::TextEdit::multiline(message)
+                            .hint_text(tr("What went wrong?", "어떤 문제가 있었나요?"))
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .changed()
+                {
+                    state.send = false;
+                }
+                if ui
+                    .button(if state.send {
+                        tr("Confirm and send logs", "로그 포함 전송 확인")
+                    } else {
+                        tr("Review report", "전송 검토")
+                    })
+                    .clicked()
+                {
+                    if state.send {
+                        let mut data = json!({"threadId":self.thread});
+                        if !message.trim().is_empty() {
+                            data["reason"] = json!(message.trim());
+                        }
+                        upload = Some(data);
+                        state.send = false;
+                    } else {
+                        state.send = true;
+                    }
+                }
+                if state.send && ui.button(tr("Cancel", "취소")).clicked() {
+                    state.send = false;
+                }
+            });
         if let Some(data) = upload {
             self.load(Job::CodexFeedback, "provider.uploadFeedback", data);
         }

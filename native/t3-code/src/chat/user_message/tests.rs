@@ -90,6 +90,16 @@ fn short_body_hugs_its_text_and_long_text_wraps_without_clipping() {
     assert_eq!(short.lines, 1);
     assert!(short.bubble.width() < 736. / 2.);
     assert!((short.bubble.width() - short.body.width() - 24.).abs() < 1.);
+    let split = frame(
+        &ctx,
+        264.,
+        "This is a sentence that needs to wrap at a word boundary",
+        true,
+        vec![],
+    );
+    assert!(split.lines > 1);
+    assert!((split.bubble.width() - 264. * 0.8).abs() <= 1.);
+    assert!((split.body.left() - split.bubble.left() - 12.).abs() <= 1.);
     for width in [152., 256., 408., 736.] {
         for text in [
             "가나다라마바사".repeat(18) + "\n두 번째 단락.",

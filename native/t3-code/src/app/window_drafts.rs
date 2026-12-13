@@ -4,6 +4,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
+// A missing window record can also mean a restart before the first save.
+// Only the database knows if it created a new thread for this boot.
+pub(super) fn created_for_window(initial: &Value, saved: &Value) -> bool {
+    initial["bootstrapThreadCreated"] == true
+        && !super::s(initial, "bootstrapThreadId").trim().is_empty()
+        && super::s(saved, "thread").is_empty()
+}
+
 pub(super) fn restore(saved: &Value) -> HashMap<String, Draft> {
     let Some(entries) = saved.as_object() else {
         return HashMap::new();
@@ -36,6 +44,23 @@ pub(super) fn preserve_unreadable(saved: &Value, outgoing: &mut Value) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_an_explicitly_created_thread_may_start_on_the_draft_screen() {
+        let created = json!({"bootstrapThreadCreated":true,"bootstrapThreadId":"new"});
+        assert!(created_for_window(&created, &json!({})));
+        assert!(created_for_window(&created, &json!({"thread":""})));
+        for initial in [
+            json!({"bootstrapThreadCreated":false,"bootstrapThreadId":"existing"}),
+            json!({"bootstrapThreadId":"existing"}),
+            json!({"bootstrapThreadCreated":true}),
+            json!({"bootstrapThreadCreated":true,"bootstrapThreadId":"  "}),
+            json!({}),
+        ] {
+            assert!(!created_for_window(&initial, &json!({})));
+        }
+        assert!(!created_for_window(&created, &json!({"thread":"saved"})));
+    }
 
     #[test]
     fn one_bad_entry_does_not_erase_text_or_attachments_on_reopen() {

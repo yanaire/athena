@@ -93,6 +93,7 @@ pub enum Job {
     Config,
     Git,
     Files,
+    ComposerPath,
     Read,
     Save,
     Diff,

@@ -58,6 +58,19 @@ pub struct Tools {
 }
 
 impl Tools {
+    // A single layout switch keeps panel width, header and message lane in step.
+    pub(crate) fn inline_outputs(&self, ctx: &Context, maximized: bool) -> bool {
+        #[cfg(feature = "athena-preview")]
+        {
+            self.panel == Panel::AthenaPreview && !maximized && ctx.content_rect().width() > 980.
+        }
+        #[cfg(not(feature = "athena-preview"))]
+        {
+            let _ = (ctx, maximized);
+            false
+        }
+    }
+
     pub fn dirty(&self) -> bool {
         self.saved != self.text
     }
@@ -182,29 +195,53 @@ impl App {
             Panel::AthenaPreview => athena_preview::title(),
             Panel::None => return,
         };
+        // The fork's inline research panel leaves 360 points for the chat.
+        // Do not let its remembered width override the editor or terminal.
+        #[cfg(any(test, feature = "athena-preview"))]
+        let outputs = self.tools.panel == Panel::AthenaPreview;
+        #[cfg(not(any(test, feature = "athena-preview")))]
+        let outputs = false;
         let max_width = if self.commands.maximized {
             ctx.available_rect().width() - 2.
+        } else if outputs {
+            (ctx.available_rect().width() - 360.)
+                .min((ctx.content_rect().width() * 0.7).floor())
+                .max(275.)
         } else {
             (ctx.available_rect().width() - 400.).max(275.)
         };
         let min_width = if self.commands.maximized {
             max_width
+        } else if outputs {
+            max_width.min(360.)
         } else if self.tools.panel == Panel::Device {
             max_width.min(320.)
         } else {
             275.
         };
-        egui::SidePanel::right("tools")
-            .default_width(max_width.min(460.))
+        let inline = self.tools.inline_outputs(ctx, self.commands.maximized);
+        egui::SidePanel::right(if outputs { "athena-outputs" } else { "tools" })
+            .default_width(max_width.min(if outputs { 540. } else { 460. }))
             .width_range(min_width..=max_width)
             .resizable(true)
             .frame(
                 Frame::new()
                     .fill(surface())
                     .stroke(Stroke::new(1_f32, border()))
-                    .inner_margin(Margin::symmetric(15, 12)),
+                    .inner_margin(if inline {
+                        Margin::symmetric(8, 8)
+                    } else {
+                        Margin::symmetric(15, 12)
+                    }),
             )
             .show(ctx, |ui| {
+                #[cfg(feature = "athena-preview")]
+                if inline {
+                    // The upper-right toggle and expand control live in the
+                    // shared header. Don't add a second row above the tabs.
+                    self.athena_preview(ui);
+                    return;
+                }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(label).size(16.).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -298,10 +335,17 @@ impl App {
                         ),
                     );
                 } else if self.tools.dirty() {
+                    let shortcut = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
+                        egui::Modifiers::COMMAND,
+                        egui::Key::S,
+                    ));
                     if ui
                         .add_enabled(
                             !self.jobs.busy(Job::Save),
-                            egui::Button::new(crate::locale::tr("Save   ⌘S", "저장   ⌘S")),
+                            egui::Button::new(crate::locale::message!(
+                                "Save   {shortcut}",
+                                "저장   {shortcut}"
+                            )),
                         )
                         .clicked()
                     {
@@ -319,10 +363,12 @@ impl App {
                 } else {
                     chip(ui, crate::locale::tr("Saved", "저장됨"), success());
                 }
-                caption(
-                    ui,
-                    &crate::locale::message!("{} lines", "{}줄", self.tools.text.lines().count()),
-                );
+                let lines = self.tools.text.lines().count();
+                if lines == 1 {
+                    caption(ui, crate::locale::tr("1 line", "1줄"));
+                } else {
+                    caption(ui, &crate::locale::message!("{lines} lines", "{lines}줄"));
+                }
             });
             ui.separator();
             let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]);
@@ -364,23 +410,28 @@ impl App {
             if self.tools.content_search {
                 changed |= ui
                     .toggle_value(&mut self.tools.case_sensitive, "Aa")
-                    .on_hover_text(crate::locale::tr("Case sensitive", "대소문자 구분"))
+                    .on_hover_text(crate::locale::tr("Match case", "대소문자 구분"))
                     .changed();
                 changed |= ui
                     .toggle_value(
                         &mut self.tools.whole_word,
                         crate::locale::tr("Whole word", "단어"),
                     )
+                    .on_hover_text(crate::locale::tr("Match whole word", "단어 단위로 일치"))
                     .changed();
                 changed |= ui
                     .toggle_value(&mut self.tools.regex, ".*")
-                    .on_hover_text(crate::locale::tr("Regex", "정규식"))
+                    .on_hover_text(crate::locale::tr("Use regular expression", "정규식 사용"))
                     .changed();
             }
         });
         let r = ui.add(
             egui::TextEdit::singleline(&mut self.tools.search)
-                .hint_text(crate::locale::tr("Search project", "프로젝트에서 검색"))
+                .hint_text(if self.tools.content_search {
+                    crate::locale::tr("Search project contents…", "프로젝트 내용 검색…")
+                } else {
+                    crate::locale::tr("Search files", "파일 검색")
+                })
                 .desired_width(f32::INFINITY),
         );
         if self.tools.focus_search {
@@ -472,7 +523,11 @@ impl App {
                 } else if entries.is_empty() {
                     caption(
                         ui,
-                        crate::locale::tr("No files to display.", "표시할 파일이 없습니다."),
+                        if self.tools.search.trim().is_empty() {
+                            crate::locale::tr("No files found.", "표시할 파일이 없습니다.")
+                        } else {
+                            crate::locale::tr("No matching files.", "일치하는 파일이 없습니다.")
+                        },
                     );
                 }
                 ui.spacing_mut().item_spacing.y = 1.;

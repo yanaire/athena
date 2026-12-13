@@ -58,10 +58,18 @@ impl App {
             }
             return;
         }
-        let rect = self.settings.prefs.chat_width.lane(
-            ui.available_rect_before_wrap(),
-            ui.ctx().content_rect().width(),
-        );
+        let lane = ui.available_rect_before_wrap();
+        let rect = if self.tools.inline_outputs(ui.ctx(), self.commands.maximized)
+            && (360.0..435.0).contains(&lane.width())
+        {
+            // The research split keeps its desktop gutters at the 360pt minimum.
+            lane.shrink2(vec2(48., 0.))
+        } else {
+            self.settings
+                .prefs
+                .chat_width
+                .lane(lane, ui.ctx().content_rect().width())
+        };
         let pending = rows(&self.detail, "runtimeRequests")
             .iter()
             .find(|r| r["status"] == "pending")
@@ -76,13 +84,13 @@ impl App {
                     .find(|t| t["secretStatus"] == "pending" && t["completedAt"].is_null())
             })
             .cloned();
-        let bottom = composer_layout::footer(self, ui, rect);
         let id = ui.id().with(("input-height", pending.is_some()));
         let height = ui
             .data(|d| d.get_temp::<f32>(id))
             .unwrap_or(112.)
             .min(rect.height() - 88.);
-        let top = bottom - height;
+        let intro = home::intro::placement(self, rect, height);
+        let top = intro.unwrap_or_else(|| composer_layout::footer(self, ui, rect) - height);
         let composer =
             egui::Rect::from_min_size(egui::pos2(rect.left(), top), vec2(rect.width(), height));
         let mut input = ui.new_child(
@@ -127,7 +135,13 @@ impl App {
                 .layout(Layout::top_down(Align::Min)),
         );
         area.set_clip_rect(space.intersect(ui.clip_rect()));
-        if home::idle(&self.detail) && self.sending.is_none() {
+        if intro.is_some() && self.sending.is_none() {
+            home::intro::hero(&mut area, self.project_row());
+            // Wait for the new composer measurement before adding hot areas.
+            if !moved && actual <= height + 0.5 {
+                home::intro::controls(self, ui, composer);
+            }
+        } else if home::idle(&self.detail) && self.sending.is_none() {
             home::message(&mut area);
         } else {
             self.timeline(&mut area);
@@ -542,6 +556,9 @@ impl App {
                     );
                 }
             }
+            self.commands
+                .paths
+                .before(ui.ctx(), input_id, &self.draft.text);
             self.model_command_input(ui.ctx(), input_id);
             self.composer_completion(ui, input_id, running);
             let shortcut = take_send(
@@ -570,8 +587,8 @@ impl App {
                                 )
                             } else {
                                 crate::locale::tr(
-                                    "Ask anything. /model to choose a model",
-                                    "무엇이든 물어보세요. /model로 모델 선택",
+                                    "Ask anything. @ files, /model to change models",
+                                    "무엇이든 물어보세요. @ 파일, /model 모델 선택",
                                 )
                             })
                             .color(muted()),
@@ -582,6 +599,7 @@ impl App {
             self.voice.selected(&mut output);
             self.commands.recall.observe(&output);
             self.model_command_menu(&output);
+            self.path_command_menu(&output);
             let response = output.response;
             if self.focus {
                 response.request_focus();

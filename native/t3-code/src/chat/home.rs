@@ -2,6 +2,8 @@
 //! stay available through the existing composer menu, never auto-dispatched.
 use super::{RichText, Ui, Value, muted, rows};
 
+pub(super) mod intro;
+
 const EMPTY: &str = "대화를 시작하려면 메시지를 보내세요.";
 
 pub(super) fn idle(detail: &Value) -> bool {

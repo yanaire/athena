@@ -40,19 +40,15 @@ impl Visit {
     }
 
     pub(super) fn begin(self, ctx: &Context, data: &Sample<'_>) -> Snapshot {
-        ctx.data(|memory| {
-            let initial = memory.get_temp::<Id>(first_thread()).unwrap_or(self.thread);
-            Snapshot {
-                owner: self,
-                loaded: memory
-                    .get_temp::<bool>(self.thread)
-                    .unwrap_or(self.thread == initial),
-                books: std::array::from_fn(|i| {
-                    memory
-                        .get_temp::<Book>(self.book(data, i))
-                        .unwrap_or_default()
-                }),
-            }
+        // Only an explicit load in this thread reveals its sample outputs.
+        ctx.data(|memory| Snapshot {
+            owner: self,
+            loaded: memory.get_temp::<bool>(self.thread).unwrap_or_default(),
+            books: std::array::from_fn(|i| {
+                memory
+                    .get_temp::<Book>(self.book(data, i))
+                    .unwrap_or_default()
+            }),
         })
     }
 
@@ -60,10 +56,6 @@ impl Visit {
         let r = &data.receipts[i];
         self.project.with(("book", r.name, r.version, r.sha256))
     }
-}
-
-fn first_thread() -> Id {
-    Id::new("athena-preview-sample-thread")
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -90,7 +82,6 @@ impl Snapshot {
             return false;
         }
         ctx.data_mut(|memory| {
-            memory.get_temp_mut_or_insert_with(first_thread(), || self.owner.thread);
             memory.insert_temp(self.owner.thread, self.loaded);
             for (i, book) in self.books.iter().copied().enumerate() {
                 memory.insert_temp(self.owner.book(data, i), book);
@@ -128,6 +119,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    mod navigation;
     use super::super::index::sample;
     use super::*;
     use serde_json::json;
@@ -168,7 +160,8 @@ mod tests {
         let b = visit("local", "b", "t1", 3);
         let other = visit("other", "a", "t1", 4);
         let mut first = a1.begin(&ctx, data);
-        assert!(first.loaded);
+        assert!(!first.loaded);
+        first.loaded = true;
         first.book(Kind::Report).saved = true;
         first.book(Kind::Report).section = 2;
         assert!(first.commit(&ctx, data, Some(a1)));
@@ -227,7 +220,8 @@ mod tests {
         let b = visit("local", "b", "t2", 2);
         let mut pending = a.begin(&ctx, data);
         assert!(pending.commit(&ctx, data, Some(a)));
-        pending.loaded = false;
+        assert!(!pending.loaded);
+        pending.loaded = true;
         pending.book(Kind::Report).saved = true;
         for new_owner in [
             None,
@@ -239,7 +233,7 @@ mod tests {
         ] {
             assert!(!pending.commit(&ctx, data, new_owner));
         }
-        assert!(a.begin(&ctx, data).loaded);
+        assert!(!a.begin(&ctx, data).loaded);
         assert_eq!(a.begin(&ctx, data).books, [Book::default(); 3]);
         assert!(!b.begin(&ctx, data).loaded);
         assert_eq!(b.begin(&ctx, data).books, [Book::default(); 3]);

@@ -317,3 +317,29 @@ fn locale_provides_only_missing_titles_and_never_translates_saved_titles() {
         assert_eq!(title_of(&Value::Null), "");
     }
 }
+
+#[test]
+fn window_title_is_local_to_the_profile_and_preserves_activity() {
+    use crate::locale::Language::{English, Korean};
+    let mut a = Inbox::default();
+    let mut b = Inbox::default();
+    assert_eq!(
+        a.changed_caption(English),
+        Some("Athena  |  Unofficial T3 Code fork")
+    );
+    assert_eq!(
+        b.changed_caption(Korean),
+        Some("Athena  |  비공식 T3 Code 포크")
+    );
+    assert_eq!(a.changed_caption(English), None);
+    a.raised = true;
+    assert_eq!(a.changed_caption(English), Some("● Athena · New activity"));
+    assert_eq!(a.changed_caption(Korean), Some("● Athena · 새 활동"));
+    assert_eq!(a.changed_caption(Korean), None);
+    a.raised = false;
+    assert_eq!(
+        a.changed_caption(Korean),
+        Some("Athena  |  비공식 T3 Code 포크")
+    );
+    assert_eq!(b.changed_caption(Korean), None);
+}

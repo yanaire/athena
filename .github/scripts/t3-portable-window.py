@@ -111,7 +111,7 @@ def windows_probe():
                 rect, title = w.RECT(), c.create_unicode_buffer(100)
                 if (ui.GetClientRect(hwnd, c.byref(rect)) and rect.right >= 640 and rect.bottom >= 400
                         and ui.GetWindowTextW(hwnd, title, len(title))
-                        and title.value == "Code · Rust  |  비공식 T3 Code 포크"):
+                        and title.value == "Athena  |  Unofficial T3 Code fork"):
                     matches.append(hwnd)
             return True
 

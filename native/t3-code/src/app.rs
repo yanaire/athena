@@ -105,6 +105,8 @@ pub struct App {
     pub jobs: Jobs,
     pub forge: crate::forge::Forge,
     pub generation: u64,
+    /// Ephemeral layout only. The server still owns every thread.
+    pub(crate) fresh_composer: bool,
     pub project: String,
     pub thread: String,
     pub shell: Value,
@@ -163,7 +165,7 @@ impl App {
         let draft = drafts
             .remove(s(&initial, "bootstrapThreadId"))
             .unwrap_or_default();
-        let logo = crate::mark::icon(192);
+        let logo = crate::mark::icon();
         let logo = ctx.load_texture(
             "t3code",
             egui::ColorImage::from_rgba_unmultiplied(
@@ -180,6 +182,7 @@ impl App {
             forge: crate::forge::Forge::from_window(&saved),
             jobs: Jobs::new(ctx, workspace, handle),
             generation: 1,
+            fresh_composer: window_drafts::created_for_window(&initial, &saved),
             thread: s(&initial, "bootstrapThreadId").to_owned(),
             project: s(&initial, "bootstrapProjectId").to_owned(),
             shell: Value::Null,
@@ -358,7 +361,9 @@ impl App {
         self.settings.park_project();
         let tools = self.tools_after_switch();
         self.generation += 1;
+        self.fresh_composer = false;
         self.commands.picker.reset();
+        self.commands.paths = Default::default();
         self.inbox.switched();
         self.project = project;
         self.thread = thread;
@@ -475,6 +480,7 @@ impl App {
                 self.error = Some(error);
             }
             if success && reply.generation == self.generation {
+                self.fresh_composer = false;
                 self.queue.reset_dispatch();
                 match action.as_deref() {
                     Some("composer.sendAndNewThread") => self.create(self.project.clone()),
@@ -512,6 +518,10 @@ impl App {
                 self.finish_forge_thread(false);
                 self.settings.metrics.triage = None;
             }
+            return;
+        }
+        if job == Job::ComposerPath {
+            self.path_reply(reply.serial, reply.result.as_ref().ok());
             return;
         }
         // Consume diagnostic errors here: never route raw CLI output to the
@@ -734,12 +744,16 @@ impl App {
                 }
             }
             Job::Create => {
+                let previous = self.generation;
                 self.archived = false;
                 self.query.clear();
                 self.switch(
                     s(&data["projection"]["thread"], "projectId").to_owned(),
                     s(&data, "threadId").to_owned(),
                 );
+                if self.generation != previous && self.thread == s(&data, "threadId") {
+                    self.fresh_composer = true;
+                }
                 self.finish_forge_thread(true);
                 if let Some(prompt) = self.settings.metrics.triage.take() {
                     let target = s(&data, "threadId");
@@ -989,6 +1003,8 @@ impl App {
         }
         ui.horizontal_centered(|ui| {
             let bar = crate::inbox::chrome::Workspace {
+                #[cfg(feature = "athena-preview")]
+                outputs: self.sample_button_scope(),
                 project: self.project_row(),
                 thread: &self.detail["thread"],
                 config: &self.config,
@@ -1072,7 +1088,15 @@ impl App {
                     ui.close();
                 }
             });
+            #[cfg(feature = "athena-preview")]
+            if bar.expand_outputs && self.tools.inline_outputs(ui.ctx(), self.commands.maximized) {
+                self.commands.maximized = true;
+            }
             if let Some(panel) = bar.panel {
+                #[cfg(feature = "athena-preview")]
+                if self.tools.panel == Panel::AthenaPreview {
+                    self.commands.maximized = false;
+                }
                 if panel == self.tools.panel && !matches!(panel, Panel::Terminal | Panel::Side) {
                     self.commands.previous_panel = panel;
                 }

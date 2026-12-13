@@ -10,6 +10,7 @@ use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
 mod keyboard;
+mod path_completion;
 mod picker;
 pub(crate) use keyboard::{composer_id, insert_suggestion, take_send, take_suggestion};
 
@@ -197,10 +198,109 @@ fn binding_title<'a>(id: &'a str, keys: &str, query: &str) -> Option<&'a str> {
     .then(|| tr(en, ko))
 }
 
+// Result order changes whenever a conversation is updated. A numeric position is
+// not an identity, even for the single frame between pointer down and release.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct PaletteVisit {
+    environment: String,
+    project: String,
+    thread: String,
+    generation: u64,
+    clock: (i64, u64),
+    archived: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum PaletteTarget {
+    Command(&'static str),
+    Thread {
+        project: String,
+        root: String,
+        thread: String,
+    },
+}
+
+impl PaletteVisit {
+    fn results(&self, query: &str, config: &Value, shell: &Value) -> Vec<(PaletteTarget, String)> {
+        let mut entries = Vec::new();
+        for (cmd, title) in palette_commands(query) {
+            let shortcut = rows(config, "keybindings")
+                .iter()
+                .rev()
+                .find(|r| r["command"] == cmd)
+                .map(label)
+                .unwrap_or_default();
+            let name = if shortcut.is_empty() {
+                title.to_owned()
+            } else {
+                format!("{title}      {shortcut}")
+            };
+            entries.push((PaletteTarget::Command(cmd), name));
+        }
+        // Native shell snapshots are local and may omit environmentId. If
+        // present, the shell, project and thread must all name this visit.
+        let valid = |row: &Value| {
+            row["deletedAt"].is_null()
+                && row
+                    .get("environmentId")
+                    .is_none_or(|v| v == &self.environment)
+        };
+        if self.environment.trim().is_empty() || !valid(shell) {
+            return entries;
+        }
+        fn index(items: &[Value]) -> std::collections::HashMap<&str, Option<&Value>> {
+            let mut unique = std::collections::HashMap::new();
+            for item in items {
+                let id = s(item, "id");
+                if !id.trim().is_empty() {
+                    unique
+                        .entry(id)
+                        .and_modify(|v| *v = None)
+                        .or_insert(Some(item));
+                }
+            }
+            unique
+        }
+        let projects = index(rows(shell, "projects"));
+        let threads = rows(shell, "threads");
+        let unique = index(threads);
+        let query = query.trim().to_lowercase();
+        for row in threads {
+            let id = s(row, "id");
+            let project = s(row, "projectId");
+            let Some(Some(owner)) = projects.get(project) else {
+                continue;
+            };
+            let root = s(owner, "workspaceRoot");
+            if !matches!(unique.get(id), Some(Some(_)))
+                || !valid(row)
+                || !valid(owner)
+                || root.trim().is_empty()
+                || row["archivedAt"].is_null() == self.archived
+            {
+                continue;
+            }
+            let title = format!("{}   /   {}", s(owner, "title"), s(row, "title"));
+            if title.to_lowercase().contains(&query) {
+                entries.push((
+                    PaletteTarget::Thread {
+                        project: project.into(),
+                        root: root.into(),
+                        thread: id.into(),
+                    },
+                    title,
+                ));
+            }
+        }
+        entries
+    }
+}
+
 #[derive(Default)]
 pub struct Commands {
     pub palette: bool,
     pub(crate) picker: picker::Picker,
+    pub(crate) paths: path_completion::Completion,
     pub composer_focus: bool,
     pub recall: keyboard::Recall,
     ime_owner: Option<egui::Id>,
@@ -217,7 +317,9 @@ pub struct Commands {
     pub previous_panel: Panel,
     pub after_send: Option<String>,
     query: String,
-    cursor: usize,
+    palette_visit: Option<PaletteVisit>,
+    palette_sequence: Option<u64>,
+    highlighted: Option<PaletteTarget>,
     auto_focus: bool,
 }
 
@@ -422,12 +524,20 @@ impl App {
         }
     }
 
+    fn palette_visit(&self) -> PaletteVisit {
+        PaletteVisit {
+            environment: s(&self.config["environment"], "environmentId").into(),
+            project: self.project.clone(),
+            thread: self.thread.clone(),
+            generation: self.generation,
+            clock: self.jobs.provider_clock(),
+            archived: self.archived,
+        }
+    }
+
     pub fn show_palette(&mut self) {
-        self.commands.palette = true;
-        self.commands.picker.close();
-        self.commands.cursor = 0;
-        self.commands.query.clear();
-        self.commands.auto_focus = true;
+        self.commands
+            .open_palette(self.palette_visit(), &self.shell);
     }
 
     fn history(&mut self, back: bool) {
@@ -557,106 +667,23 @@ impl App {
             self.model_window(ctx);
         }
         if self.commands.palette {
-            let mut selected = None;
-            let modal = egui::Modal::new(egui::Id::new("command-palette")).show(ctx, |ui| {
-                ui.set_width(515_f32.min(ctx.content_rect().width() - 100.));
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.commands.query)
-                        .desired_width(f32::INFINITY)
-                        .hint_text(tr(
-                            "Search commands, projects, and threads...",
-                            "명령, 대화, 프로젝트 검색",
-                        )),
-                );
-                if self.commands.auto_focus {
-                    field.request_focus();
-                    self.commands.auto_focus = false;
-                }
-                if field.changed() {
-                    self.commands.cursor = 0;
-                }
-                let query = self.commands.query.trim().to_lowercase();
-                let mut entries: Vec<(String, String, String)> = Vec::new();
-                for (cmd, title) in palette_commands(&self.commands.query) {
-                    let shortcut = rows(&self.config, "keybindings")
-                        .iter()
-                        .rev()
-                        .find(|r| r["command"] == cmd)
-                        .map(label)
-                        .unwrap_or_default();
-                    entries.push((cmd.into(), title.into(), shortcut));
-                }
-                for thread in rows(&self.shell, "threads") {
-                    let project = rows(&self.shell, "projects")
-                        .iter()
-                        .find(|p| p["id"] == thread["projectId"])
-                        .map(|p| s(p, "title"))
-                        .unwrap_or_default();
-                    let title = format!("{project}   /   {}", s(thread, "title"));
-                    if title.to_lowercase().contains(&query) {
-                        entries.push((
-                            format!("open:{}", s(thread, "projectId")),
-                            title,
-                            s(thread, "id").into(),
-                        ));
+            let visit = self.palette_visit();
+            if let Some(target) =
+                self.commands
+                    .palette_window(ctx, &visit, &self.config, &self.shell)
+                && self.palette_visit() == visit
+            {
+                match target {
+                    PaletteTarget::Command(cmd) => {
+                        self.perform(ctx, cmd);
                     }
-                }
-                if entries.is_empty() {
-                    caption(
-                        ui,
-                        tr(
-                            "No matching commands, projects, or threads.",
-                            "일치하는 항목이 없습니다.",
-                        ),
-                    );
-                    return;
-                }
-                let cursor = &mut self.commands.cursor;
-                let previous = *cursor;
-                if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
-                    *cursor = (*cursor + 1) % entries.len();
-                }
-                if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
-                    *cursor = (*cursor + entries.len() - 1) % entries.len();
-                }
-                *cursor = (*cursor).min(entries.len() - 1);
-                let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                egui::ScrollArea::vertical()
-                    .max_height(370.)
-                    .show(ui, |ui| {
-                        for (i, (cmd, title, extra)) in entries.iter().enumerate() {
-                            let text = if extra.is_empty() || cmd.starts_with("open:") {
-                                title.clone()
-                            } else {
-                                format!("{title}      {extra}")
-                            };
-                            let response = row(
-                                ui,
-                                if cmd.starts_with("open:") {
-                                    Icon::Chat
-                                } else {
-                                    Icon::Arrow
-                                },
-                                &text,
-                                *cursor == i,
-                            );
-                            if *cursor == i && previous != *cursor {
-                                response.scroll_to_me(None);
-                            }
-                            if response.clicked() || (*cursor == i && enter) {
-                                selected = Some((cmd.clone(), extra.clone()));
-                            }
+                    PaletteTarget::Thread {
+                        project, thread, ..
+                    } => {
+                        if !self.jobs.busy(Job::Handoff) && !self.jobs.busy(Job::MoveThread) {
+                            self.switch(project, thread);
                         }
-                    });
-            });
-            if modal.should_close() || selected.is_some() {
-                self.commands.palette = false;
-            }
-            if let Some((command, extra)) = selected {
-                if let Some(id) = command.strip_prefix("open:") {
-                    self.switch(id.to_owned(), extra);
-                } else {
-                    self.perform(ctx, &command);
+                    }
                 }
             }
         }
@@ -807,6 +834,354 @@ impl App {
                     ui.end_row();
                 }
             });
+    }
+}
+
+impl Commands {
+    fn open_palette(&mut self, visit: PaletteVisit, shell: &Value) {
+        self.palette = true;
+        self.picker.close();
+        self.palette_visit = Some(visit);
+        self.palette_sequence = shell["snapshotSequence"].as_u64();
+        self.highlighted = None;
+        self.query.clear();
+        self.auto_focus = true;
+    }
+
+    fn palette_window(
+        &mut self,
+        ctx: &Context,
+        visit: &PaletteVisit,
+        config: &Value,
+        shell: &Value,
+    ) -> Option<PaletteTarget> {
+        let sequence = shell["snapshotSequence"].as_u64();
+        if self.palette_visit.as_ref() != Some(visit) || sequence < self.palette_sequence {
+            self.palette = false;
+            self.highlighted = None;
+            return None;
+        }
+        self.palette_sequence = sequence;
+        let mut selected = None;
+        let composing = self.ime_owner.is_some()
+            || ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Ime(egui::ImeEvent::Preedit(_) | egui::ImeEvent::Commit(_))
+                    )
+                })
+            });
+        let modal = egui::Modal::new(egui::Id::new("command-palette")).show(ctx, |ui| {
+            ui.set_width(515_f32.min(ctx.content_rect().width() - 100.));
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(tr(
+                        "Search commands, projects, and threads...",
+                        "명령, 대화, 프로젝트 검색",
+                    )),
+            );
+            let reset = self.auto_focus || field.changed();
+            if self.auto_focus {
+                field.request_focus();
+                self.auto_focus = false;
+            }
+            let entries = visit.results(&self.query, config, shell);
+            if entries.is_empty() {
+                self.highlighted = None;
+                caption(
+                    ui,
+                    tr(
+                        "No matching commands, projects, or threads.",
+                        "일치하는 항목이 없습니다.",
+                    ),
+                );
+                return;
+            }
+            // A disappearing choice remains disarmed until an explicit edit,
+            // arrow or click. Never clamp it onto an unrelated row.
+            let mut cursor = if reset {
+                Some(0)
+            } else {
+                entries
+                    .iter()
+                    .position(|(key, _)| self.highlighted.as_ref() == Some(key))
+            };
+            let previous = cursor;
+            if !composing && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
+                cursor = Some(cursor.map_or(0, |i| (i + 1) % entries.len()));
+            }
+            if !composing && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
+                cursor = Some((cursor.unwrap_or(0) + entries.len() - 1) % entries.len());
+            }
+            self.highlighted = cursor.map(|i| entries[i].0.clone());
+            let enter = !composing && !reset && ui.input(|i| i.key_pressed(Key::Enter));
+            egui::ScrollArea::vertical()
+                .max_height(370.)
+                .show(ui, |ui| {
+                    for (i, (key, text)) in entries.iter().enumerate() {
+                        let active = cursor == Some(i);
+                        let icon = match key {
+                            PaletteTarget::Thread { .. } => Icon::Chat,
+                            PaletteTarget::Command(_) => Icon::Arrow,
+                        };
+                        let response = ui
+                            .scope_builder(
+                                egui::UiBuilder::new().id(("palette-row", visit, key)),
+                                |ui| row(ui, icon, text, active),
+                            )
+                            .inner;
+                        let visible = ui.clip_rect().contains(response.rect.center());
+                        if active && (previous != cursor || reset || (enter && !visible)) {
+                            response.scroll_to_me(None);
+                        }
+                        if !composing
+                            && response.is_pointer_button_down_on()
+                            && ui.input(|i| i.pointer.primary_pressed())
+                        {
+                            self.highlighted = Some(key.clone());
+                        }
+                        let clicked = response.clicked()
+                            && response.interact_pointer_pos().is_none_or(|pos| {
+                                (active || ui.input(|i| i.pointer.primary_pressed()))
+                                    && response.rect.contains(pos)
+                                    && ui.clip_rect().contains(pos)
+                            });
+                        if !composing && (clicked || (active && enter && visible)) {
+                            selected = Some(key.clone());
+                        }
+                    }
+                });
+        });
+        if modal.should_close() {
+            selected = None;
+            self.palette = false;
+        }
+        if !self.palette || selected.is_some() {
+            self.palette = false;
+            self.highlighted = None;
+        }
+        selected
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+    use crate::locale::{Language, activate};
+    use egui::{Event, ImeEvent, PointerButton, Pos2, RawInput, epaint::Shape};
+
+    fn key(key: Key) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    struct Menu {
+        ctx: Context,
+        visit: PaletteVisit,
+        commands: Commands,
+        shell: Value,
+        second: Pos2,
+        chosen: Vec<PaletteTarget>,
+    }
+
+    impl Menu {
+        fn new() -> Self {
+            let mut m = Self {
+                ctx: Context::default(),
+                visit: PaletteVisit {
+                    environment: "local".into(),
+                    generation: 1,
+                    project: "p".into(),
+                    thread: "active".into(),
+                    clock: (7, 2),
+                    archived: false,
+                },
+                commands: Commands::default(),
+                shell: json!({"snapshotSequence":10,"projects":[{"id":"p","workspaceRoot":"/p","title":"Demo"}],"threads":[
+                    {"id":"first","projectId":"p","title":"Synthetic"},
+                    {"id":"second","projectId":"p","title":"Synthetic"}
+                ]}),
+                second: Pos2::ZERO,
+                chosen: vec![],
+            };
+            m.commands.open_palette(m.visit.clone(), &m.shell);
+            for _ in 0..4 {
+                m.frame(vec![]);
+            }
+            m.frame(vec![Event::Paste("synthetic".into())]);
+            for _ in 0..4 {
+                m.second = Pos2::ZERO;
+                m.frame(vec![]);
+            }
+            assert_ne!(m.second, Pos2::ZERO);
+            m
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let output = self.ctx.run(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        Pos2::ZERO,
+                        egui::vec2(1024., 656.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    self.commands.begin_keyboard_frame(ctx, &self.visit.thread);
+                    if self.commands.palette
+                        && let Some(choice) = self.commands.palette_window(
+                            ctx,
+                            &self.visit,
+                            &Value::Null,
+                            &self.shell,
+                        )
+                    {
+                        self.chosen.push(choice);
+                    }
+                },
+            );
+            if self.second == Pos2::ZERO {
+                self.second = output
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        Shape::Text(t) if t.galley.job.text.ends_with("Synthetic") => {
+                            Some(t.pos + t.galley.size() * 0.5)
+                        }
+                        _ => None,
+                    })
+                    .nth(1)
+                    .unwrap_or_default();
+            }
+        }
+
+        fn action(&mut self, mouse: bool, pressed: bool) {
+            if mouse && pressed {
+                self.frame(vec![Event::PointerMoved(self.second)]);
+            }
+            let event = if mouse {
+                Event::PointerButton {
+                    pos: self.second,
+                    pressed,
+                    button: PointerButton::Primary,
+                    modifiers: Modifiers::NONE,
+                }
+            } else {
+                key(if pressed { Key::ArrowDown } else { Key::Enter })
+            };
+            self.frame(vec![event]);
+        }
+
+        fn expect_second(&self) {
+            assert!(
+                matches!(&self.chosen[..],[PaletteTarget::Thread{project,thread,..}] if project=="p" && thread=="second"),
+                "{:?}",
+                self.chosen
+            );
+        }
+    }
+
+    #[test]
+    fn pointer_release_and_enter_bind_to_identity_not_title_or_rank() {
+        for mouse in [true, false] {
+            for reorder in [false, true] {
+                let mut m = Menu::new();
+                m.action(mouse, true);
+                activate(Language::Korean);
+                m.shell["snapshotSequence"] = json!(11);
+                if reorder {
+                    m.shell["threads"].as_array_mut().unwrap().reverse();
+                }
+                m.action(mouse, false);
+                activate(Language::English);
+                if mouse && reorder {
+                    assert!(m.chosen.is_empty());
+                } else {
+                    m.expect_second();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stale_or_ambiguous_targets_never_fall_back_to_another_row() {
+        for mouse in [true, false] {
+            for change in 0..18 {
+                let mut m = Menu::new();
+                m.action(mouse, true);
+                match change {
+                    0 => {
+                        m.shell["threads"].as_array_mut().unwrap().pop();
+                    }
+                    1 => m.shell["threads"][0]["id"] = json!("second"),
+                    2 => m.shell["projects"][0]["workspaceRoot"] = json!("/moved"),
+                    3 => m.shell["threads"][1]["environmentId"] = json!("remote"),
+                    4 => m.shell["projects"][0]["environmentId"] = json!("remote"),
+                    5 => m.shell["environmentId"] = json!("remote"),
+                    6 => m.shell["threads"][1]["archivedAt"] = json!("archived"),
+                    7 => m.shell["threads"][1]["deletedAt"] = json!("deleted"),
+                    8 => m.visit.environment = "remote".into(),
+                    9 => m.visit.generation += 2,
+                    10 => m.visit.clock.1 += 1,
+                    11 => m.visit.clock.0 += 1,
+                    12 => m.shell["snapshotSequence"] = json!(9),
+                    13 => m.visit.archived = true,
+                    14 => m.visit.project = "other".into(),
+                    15 => m.visit.thread = "other".into(),
+                    16 => {
+                        let owner = m.shell["projects"][0].clone();
+                        m.shell["projects"].as_array_mut().unwrap().push(owner);
+                    }
+                    _ => m.shell["threads"][1]["projectId"] = json!("other"),
+                }
+                m.action(mouse, false);
+                m.frame(vec![key(Key::Enter)]);
+                assert!(m.chosen.is_empty(), "{mouse} {change}: {:?}", m.chosen);
+            }
+        }
+    }
+
+    #[test]
+    fn late_return_of_a_removed_result_needs_a_fresh_selection() {
+        for mouse in [true, false] {
+            let mut m = Menu::new();
+            m.action(mouse, true);
+            let previous = m.shell["threads"].as_array_mut().unwrap().pop().unwrap();
+            m.shell["snapshotSequence"] = json!(11);
+            m.frame(vec![]);
+            m.shell["threads"].as_array_mut().unwrap().push(previous);
+            m.shell["snapshotSequence"] = json!(12);
+            m.action(mouse, false);
+            assert!(m.chosen.is_empty());
+            m.frame(vec![key(Key::ArrowUp)]);
+            m.frame(vec![key(Key::Enter)]);
+            m.expect_second();
+        }
+    }
+
+    #[test]
+    fn ime_enter_and_cancel_do_not_activate_a_highlighted_command() {
+        let mut m = Menu::new();
+        m.action(false, true);
+        m.frame(vec![
+            Event::Ime(ImeEvent::Enabled),
+            Event::Ime(ImeEvent::Preedit("한".into())),
+            key(Key::Enter),
+        ]);
+        m.frame(vec![key(Key::Escape)]);
+        m.frame(vec![
+            Event::Ime(ImeEvent::Commit("한".into())),
+            key(Key::Enter),
+        ]);
+        assert!(m.chosen.is_empty());
     }
 }
 

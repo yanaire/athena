@@ -45,30 +45,40 @@ impl App {
             }
             _ => return,
         };
-        let previous = s(&self.options, "reasoningEffort").to_owned();
-        let label = |v: &str| match v {
-            "" => crate::locale::tr("Default", "기본"),
-            "low" => crate::locale::tr("Low", "낮음"),
-            "medium" => crate::locale::tr("Medium", "보통"),
-            "high" => crate::locale::tr("High", "높음"),
-            "xhigh" => crate::locale::tr("Extra high", "더 높음"),
-            "minimal" => crate::locale::tr("Minimal", "최소"),
-            "max" => crate::locale::tr("Max", "최대"),
-            _ => crate::locale::tr("Off", "끔"),
+        // Only a missing key means Default. Unknown saved values are not a
+        // selectable level and must survive viewing the menu unchanged.
+        let previous = match self.options.get("reasoningEffort") {
+            None => Some(""),
+            Some(value) => value
+                .as_str()
+                .filter(|v| !v.is_empty() && levels.contains(v)),
         };
-        let mut next = previous.clone();
+        let label = |v: Option<&str>| match v {
+            Some("") => crate::locale::tr("Default", "기본"),
+            Some("low") => crate::locale::tr("Low", "낮음"),
+            Some("medium") => crate::locale::tr("Medium", "보통"),
+            Some("high") => crate::locale::tr("High", "높음"),
+            Some("xhigh") => crate::locale::tr("Extra high", "더 높음"),
+            Some("minimal") => crate::locale::tr("Minimal", "최소"),
+            Some("max") => crate::locale::tr("Max", "최대"),
+            Some("off") => crate::locale::tr("Off", "끔"),
+            _ => crate::locale::tr("Unknown", "알 수 없음"),
+        };
+        let mut next = previous;
         egui::ComboBox::from_id_salt("effort")
             .width(65.)
-            .selected_text(label(&next))
+            .selected_text(label(next))
             .show_ui(ui, |ui| {
                 caption(ui, crate::locale::tr("Reasoning effort", "추론 수준"));
-                for level in levels {
-                    ui.selectable_value(&mut next, (*level).into(), label(level));
+                for &level in levels {
+                    ui.selectable_value(&mut next, Some(level), label(Some(level)));
                 }
             })
             .response
             .on_hover_text(crate::locale::tr("Reasoning effort", "추론 수준"));
-        if next != previous {
+        if let Some(next) = next
+            && Some(next) != previous
+        {
             if next.is_empty() {
                 if let Some(map) = self.options.as_object_mut() {
                     map.remove("reasoningEffort");

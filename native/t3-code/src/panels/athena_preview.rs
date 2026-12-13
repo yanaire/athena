@@ -11,6 +11,7 @@ mod index;
 mod quote;
 mod sample;
 mod scope;
+mod tabs;
 mod views;
 use scope::{Snapshot, Visit};
 
@@ -18,18 +19,22 @@ pub(super) fn title() -> &'static str {
     tr("Athena · Preview", "아테나 · 미리보기")
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Tab {
     #[default]
-    Results,
+    Conversation,
     Library,
+    Cad,
+    Results,
 }
 
 impl Tab {
     fn label(self) -> &'static str {
         match self {
+            Self::Conversation => tr("This conversation", "이 대화"),
+            Self::Library => tr("Bookshelf", "서재"),
+            Self::Cad => "CAD",
             Self::Results => tr("Results", "결과"),
-            Self::Library => tr("Project library", "프로젝트 보관함"),
         }
     }
 }
@@ -43,6 +48,14 @@ pub(super) struct Preview {
 }
 
 impl App {
+    #[cfg(feature = "athena-preview")]
+    pub(crate) fn sample_button_scope(&self) -> Option<Id> {
+        if self.tools.dirty() || self.settings.visible {
+            return None;
+        }
+        self.sample_visit().map(Visit::id)
+    }
+
     pub(super) fn athena_preview(&mut self, ui: &mut Ui) {
         let visit = self.sample_visit();
         self.tools.athena_preview.visit(visit.map(Visit::id));
@@ -90,6 +103,12 @@ impl Preview {
         }
     }
 
+    // Keep the list that opened an item as the Back destination while
+    // highlighting the item's own category in the strip.
+    fn active_tab(&self) -> Tab {
+        self.opened.map(Tab::for_kind).unwrap_or(self.tab)
+    }
+
     fn render(
         &mut self,
         ui: &mut Ui,
@@ -98,7 +117,11 @@ impl Preview {
         anchor: Option<Id>,
         quote: &mut Option<String>,
     ) {
-        ui.add_space(4.);
+        if let Some(tab) = tabs::strip(ui, self.active_tab()) {
+            self.tab = tab;
+            self.opened = None;
+        }
+        ui.separator();
         ui.label(
             RichText::new(tr(
                 "Sample only · Research engine disconnected",
@@ -108,41 +131,70 @@ impl Preview {
             .color(muted()),
         );
         ui.add_space(8.);
-        ui.horizontal_wrapped(|ui| {
-            for tab in [Tab::Results, Tab::Library] {
-                if ui.selectable_label(self.tab == tab, tab.label()).clicked() {
-                    self.tab = tab;
-                    self.opened = None;
-                }
-            }
+        // Switching tabs never loads the sample into another conversation.
+        let viewer = self.opened.or_else(|| {
+            self.tab
+                .viewer()
+                .filter(|&kind| snapshot.loaded || snapshot.book(kind).saved)
         });
-        ui.add_space(10.);
+        if let Some(kind) = viewer
+            && !ui
+                .push_id(("sample-header", self.tab, kind as usize), |ui| {
+                    self.header(ui, &data.receipts[kind as usize], kind, snapshot)
+                })
+                .inner
+        {
+            return;
+        }
         let scroll_id = (self.tab, self.opened.map(|k| k as usize));
         ScrollArea::vertical()
             .id_salt(scroll_id)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if let Some(kind) = self.opened {
+                if let Some(kind) = viewer {
                     self.reader(ui, data, kind, snapshot, anchor, quote);
+                } else if let Some(kind) = self.tab.viewer() {
+                    ui.label(match kind {
+                        Kind::Model => tr("No sample model yet.", "아직 예시 모델이 없습니다."),
+                        _ => tr("No sample data yet.", "아직 예시 데이터가 없습니다."),
+                    });
+                    self.conversation_link(ui);
                 } else {
                     self.list(ui, data, snapshot);
                 }
             });
     }
 
+    fn conversation_link(&mut self, ui: &mut Ui) {
+        if ui
+            .button(tr("View conversation outputs", "대화 결과 보기"))
+            .clicked()
+        {
+            self.tab = Tab::Conversation;
+        }
+    }
+
     fn list(&mut self, ui: &mut Ui, data: &Sample<'_>, snapshot: &mut Snapshot) {
-        if self.tab == Tab::Results {
+        if self.tab == Tab::Conversation {
             if !snapshot.loaded {
-                ui.label(tr(
-                    "No example results in this thread.",
-                    "이 대화에 예시 결과가 없습니다.",
-                ));
-                if ui
-                    .button(tr("Load sample results", "예시 결과 불러오기"))
-                    .clicked()
-                {
-                    snapshot.loaded = true;
-                }
+                ui.add_space((ui.available_height() * 0.5 - 72.).max(0.));
+                ui.vertical_centered(|ui| {
+                    let (bounds, _) =
+                        ui.allocate_exact_size(egui::vec2(28., 28.), egui::Sense::hover());
+                    crate::theme::icon(ui, bounds.center(), crate::theme::Icon::Files, muted());
+                    ui.add_space(7.);
+                    ui.strong(tr("No outputs yet", "아직 결과가 없습니다"));
+                    ui.label(tr(
+                        "Load the built-in example to explore its files.",
+                        "내장 예시를 불러오면 파일을 볼 수 있습니다.",
+                    ));
+                    if ui
+                        .button(tr("Load sample results", "예시 결과 불러오기"))
+                        .clicked()
+                    {
+                        snapshot.loaded = true;
+                    }
+                });
                 return;
             }
             ui.label(
@@ -167,7 +219,7 @@ impl Preview {
             ui.label(RichText::new(tr("Conversation results", "대화 결과")).strong());
         } else {
             ui.label(
-                RichText::new(tr("Saved samples", "보관한 예시"))
+                RichText::new(tr("Saved papers", "보관한 문서"))
                     .size(18.)
                     .strong(),
             );
@@ -179,22 +231,20 @@ impl Preview {
                 .size(12.)
                 .color(muted()),
             );
-            if !snapshot.books.iter().any(|book| book.saved) {
+            if !snapshot.book(Kind::Report).saved {
                 ui.add_space(18.);
                 ui.label(tr(
-                    "Open a result and choose “Add to library”.",
-                    "결과를 열고 ‘보관함에 추가’를 선택하세요.",
+                    "Open the draft and choose “Add to library”.",
+                    "초안을 열고 ‘보관함에 추가’를 선택하세요.",
                 ));
-                if ui.button(tr("View results", "결과 보기")).clicked() {
-                    self.tab = Tab::Results;
-                }
+                self.conversation_link(ui);
                 return;
             }
         }
         ui.add_space(4.);
         for kind in Kind::ALL {
             let receipt = &data.receipts[kind as usize];
-            if self.tab == Tab::Library && !snapshot.book(kind).saved {
+            if self.tab == Tab::Library && kind != Kind::Report {
                 continue;
             }
             ui.separator();
@@ -234,25 +284,24 @@ impl Preview {
         }
     }
 
-    fn reader(
+    // Keep navigation and save controls visible above a long article or table.
+    fn header(
         &mut self,
         ui: &mut Ui,
-        data: &Sample<'_>,
+        receipt: &Receipt<'_>,
         kind: Kind,
         snapshot: &mut Snapshot,
-        anchor: Option<Id>,
-        quote: &mut Option<String>,
-    ) {
-        let slot = kind as usize;
-        let receipt = &data.receipts[slot];
-        if ui
-            .button(message!("‹ {}", "‹ {}", self.tab.label()))
-            .clicked()
-        {
-            self.opened = None;
-            return;
+    ) -> bool {
+        if self.opened.is_some() {
+            if ui
+                .button(message!("‹ {}", "‹ {}", self.tab.label()))
+                .clicked()
+            {
+                self.opened = None;
+                return false;
+            }
+            ui.add_space(10.);
         }
-        ui.add_space(10.);
         ui.label(RichText::new(receipt.name).size(17.).strong().color(ink()));
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -270,12 +319,27 @@ impl Preview {
                 .clicked()
             {
                 *saved = !*saved;
-                if !*saved && self.tab == Tab::Library {
-                    self.opened = None;
-                }
             }
         });
         ui.add_space(12.);
+        if !snapshot.book(kind).saved && (self.tab == Tab::Library || !snapshot.loaded) {
+            self.opened = None;
+            return false;
+        }
+        true
+    }
+
+    fn reader(
+        &mut self,
+        ui: &mut Ui,
+        data: &Sample<'_>,
+        kind: Kind,
+        snapshot: &mut Snapshot,
+        anchor: Option<Id>,
+        quote: &mut Option<String>,
+    ) {
+        let slot = kind as usize;
+        let receipt = &data.receipts[slot];
         match kind {
             Kind::Report => {
                 *quote =
@@ -286,16 +350,18 @@ impl Preview {
         }
         ui.add_space(12.);
         ui.separator();
-        ui.collapsing(tr("Sample details", "예시 정보"), |ui| {
-            ui.label(format!("{} · {} B", receipt.name, receipt.size));
-            ui.label("SHA-256");
-            ui.label(
-                RichText::new(receipt.sha256)
-                    .monospace()
-                    .size(11.)
-                    .color(muted()),
-            );
-        });
+        egui::CollapsingHeader::new(tr("Sample details", "예시 정보"))
+            .id_salt(("sample-details", self.tab, slot))
+            .show(ui, |ui| {
+                ui.label(format!("{} · {} B", receipt.name, receipt.size));
+                ui.label("SHA-256");
+                ui.label(
+                    RichText::new(receipt.sha256)
+                        .monospace()
+                        .size(11.)
+                        .color(muted()),
+                );
+            });
     }
 }
 
@@ -321,7 +387,7 @@ mod tests {
             None,
         ] {
             panel.visit(scope);
-            assert!(panel.opened.is_none() && panel.tab == Tab::Results);
+            assert!(panel.opened.is_none() && panel.tab == Tab::Conversation);
 
             panel.opened = Some(Kind::Model);
             panel.tab = Tab::Library;

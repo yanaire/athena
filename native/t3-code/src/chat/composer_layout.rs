@@ -106,6 +106,8 @@ pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) ->
     let narrow = ui.available_width()
         < if stopping || custom || running || app.queue.fresh {
             410.
+        } else if app.tools.inline_outputs(ui.ctx(), app.commands.maximized) {
+            230.
         } else {
             304.
         };

@@ -31,7 +31,19 @@ pub(super) fn bubble(ui: &mut Ui, text: &str, editable: bool) -> bool {
                 egui::TextStyle::Body,
             );
         ui.spacing_mut().item_spacing.y = 4.;
-        bubble.show(ui, |ui| ui.label(body));
+        // A line broken at whitespace is shorter than the CSS wrap width.
+        // Keep a wrapped paragraph at that width; explicitly short lines
+        // (for example a two-line address) still hug their content.
+        let soft_wrapped = body.rows.len() > text.split('\n').count();
+        let width = (ui.available_width() - bubble.total_margin().sum().x).max(1.);
+        bubble.show(ui, |ui| {
+            if soft_wrapped {
+                ui.set_min_width(width);
+                ui.with_layout(Layout::top_down(Align::LEFT), |ui| ui.label(body));
+            } else {
+                ui.label(body);
+            }
+        });
 
         // Keep the keyboard target in the layout even when its toolbar is at rest.
         let active = super::assistant_message::engaged(ui, previous)

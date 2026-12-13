@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::id;
+use crate::locale::{message, tr};
 use std::collections::BTreeSet;
 mod repositories;
 pub(crate) use repositories::RepositoryBook;
@@ -38,14 +39,27 @@ pub struct Review {
     pending: Option<(&'static str, Value, String)>,
 }
 
-const TABS: [&str; 4] = ["미커밋", "브랜치", "커밋", "대화"];
-const ACTIONS: [(&str, &str); 5] = [
-    ("커밋", "commit"),
-    ("커밋 후 푸시", "commit_push"),
-    ("커밋 · 푸시 · PR 생성", "commit_push_pr"),
-    ("푸시", "push"),
-    ("PR 생성", "create_pr"),
-];
+fn review_tabs() -> [&'static str; 4] {
+    [
+        tr("Uncommitted", "미커밋"),
+        tr("Changes", "브랜치"),
+        tr("Commits", "커밋"),
+        tr("Thread", "대화"),
+    ]
+}
+
+fn git_actions() -> [(&'static str, &'static str); 5] {
+    [
+        (tr("Commit", "커밋"), "commit"),
+        (tr("Commit & push", "커밋 후 푸시"), "commit_push"),
+        (
+            tr("Commit, push & PR", "커밋 · 푸시 · PR 생성"),
+            "commit_push_pr",
+        ),
+        (tr("Push", "푸시"), "push"),
+        (tr("Create PR", "PR 생성"), "create_pr"),
+    ]
+}
 
 fn short(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
@@ -243,14 +257,18 @@ impl App {
         let branch = s(&self.git, "refName");
         let r = &self.tools.review;
         let title = if r.worktree {
-            "새 워크트리"
+            tr("New worktree", "새 워크트리")
         } else if branch.is_empty() {
-            "로컬"
+            tr("Local checkout", "로컬")
         } else {
             branch
         };
         if button(ui, Icon::Branch, &short(title, 20), r.worktree)
-            .on_hover_text(format!("작업 폴더 및 브랜치 선택\n{}", self.cwd()))
+            .on_hover_text(message!(
+                "Choose workspace and branch\n{}",
+                "작업 폴더 및 브랜치 선택\n{}",
+                self.cwd()
+            ))
             .clicked()
         {
             self.show_branches();
@@ -278,7 +296,7 @@ impl App {
                 }
             }
             ui.ctx().request_repaint_after(Duration::from_millis(500));
-            if ui.small_button("준비 취소").clicked() {
+            if ui.small_button(tr("Cancel setup", "준비 취소")).clicked() {
                 self.load(
                     Job::Mutate,
                     "worktreeSetup.cancel",
@@ -325,7 +343,13 @@ impl App {
 
     fn propose_git(&mut self, method: &'static str, input: Value, label: String) {
         if self.tools.dirty() {
-            self.error = Some("먼저 편집 중인 파일을 저장해 주세요.".into());
+            self.error = Some(
+                tr(
+                    "Save your changes to the open file first.",
+                    "먼저 편집 중인 파일을 저장해 주세요.",
+                )
+                .into(),
+            );
             return;
         }
         self.tools.review.pending = Some((method, input, label));
@@ -334,7 +358,7 @@ impl App {
     pub fn git_windows(&mut self, ctx: &Context) {
         if self.tools.review.branch_picker {
             let mut open = true;
-            egui::Window::new("작업 폴더와 브랜치")
+            egui::Window::new(tr("Workspace and branch", "작업 폴더와 브랜치"))
                 .id(egui::Id::new("workspace-picker"))
                 .collapsible(false)
                 .open(&mut open)
@@ -349,7 +373,9 @@ impl App {
         }
         if self.tools.review.commit_window {
             let mut open = true;
-            egui::Window::new("Git 작업")
+            egui::Window::new(tr("Git actions", "Git 작업"))
+                // Preserve the original title-derived window ID in both languages.
+                .id(egui::Id::new("Git 작업"))
                 .collapsible(false)
                 .open(&mut open)
                 .default_width(450.)
@@ -367,14 +393,17 @@ impl App {
                 if method == "git.runStackedAction" && input["action"] != "commit" {
                     ui.colored_label(
                         error_color(),
-                        "이 작업은 원격 저장소에 변경 사항을 게시할 수 있습니다.",
+                        tr(
+                            "This action may publish changes to the remote repository.",
+                            "이 작업은 원격 저장소에 변경 사항을 게시할 수 있습니다.",
+                        ),
                     );
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("취소").clicked() {
+                    if ui.button(tr("Cancel", "취소")).clicked() {
                         self.tools.review.pending = None;
                     }
-                    if ui.button("실행").clicked() {
+                    if ui.button(tr("Run", "실행")).clicked() {
                         self.tools.review.pending = None;
                         self.load(
                             if method == "git.runStackedAction" {
@@ -404,13 +433,13 @@ impl App {
                 &mut worktree,
                 false,
                 if checked {
-                    "현재 워크트리"
+                    tr("Current worktree", "현재 워크트리")
                 } else {
-                    "로컬 작업 폴더"
+                    tr("Current checkout", "로컬 작업 폴더")
                 },
             );
             ui.add_enabled_ui(!checked && !running, |ui| {
-                ui.selectable_value(&mut worktree, true, "새 워크트리");
+                ui.selectable_value(&mut worktree, true, tr("New worktree", "새 워크트리"));
             });
         });
         self.tools.review.worktree = worktree;
@@ -420,23 +449,30 @@ impl App {
             egui::Grid::new("worktree-config")
                 .min_col_width(90.)
                 .show(ui, |ui| {
-                    ui.label("기준 브랜치");
+                    ui.label(tr("Base branch", "기준 브랜치"));
                     ui.text_edit_singleline(&mut r.base);
                     ui.end_row();
-                    ui.label("새 브랜치");
+                    ui.label(tr("New branch", "새 브랜치"));
                     ui.add(
-                        egui::TextEdit::singleline(&mut r.new_branch).hint_text("비우면 자동 이름"),
+                        egui::TextEdit::singleline(&mut r.new_branch)
+                            .hint_text(tr("Leave blank to generate a name", "비우면 자동 이름")),
                     );
                     ui.end_row();
                 });
-            ui.checkbox(&mut r.from_origin, "원격 origin의 최신 커밋에서 시작");
+            ui.checkbox(
+                &mut r.from_origin,
+                tr(
+                    "Start from remote (origin)",
+                    "원격 origin의 최신 커밋에서 시작",
+                ),
+            );
             let candidates = rows(&r.folders, "folders")
                 .iter()
                 .filter(|f| f["hasCommits"] == true)
                 .collect::<Vec<_>>();
             if !candidates.is_empty() {
                 ui.separator();
-                caption(ui, "함께 작업할 저장소");
+                caption(ui, tr("Repositories to include", "함께 작업할 저장소"));
                 let repos = r.repos.get_or_insert_with(|| {
                     if candidates.len() <= 8 {
                         candidates.iter().map(|f| s(f, "path").to_owned()).collect()
@@ -464,9 +500,18 @@ impl App {
                         }
                     });
             }
-            caption(ui, "다음 메시지를 전송하면 별도 워크트리에서 시작합니다.");
+            caption(
+                ui,
+                tr(
+                    "Your next message will start a new worktree.",
+                    "다음 메시지를 전송하면 별도 워크트리에서 시작합니다.",
+                ),
+            );
             if ui
-                .add_enabled(!r.base.trim().is_empty(), egui::Button::new("적용"))
+                .add_enabled(
+                    !r.base.trim().is_empty(),
+                    egui::Button::new(tr("Apply", "적용")),
+                )
                 .clicked()
             {
                 r.branch_picker = false;
@@ -474,15 +519,28 @@ impl App {
             return;
         }
         if running {
-            caption(ui, "작업 중에는 브랜치를 변경할 수 없습니다.");
+            caption(
+                ui,
+                tr(
+                    "You can't switch branches while a task is in progress.",
+                    "작업 중에는 브랜치를 변경할 수 없습니다.",
+                ),
+            );
         }
         let repo = self.git["isRepo"] == true;
         if !repo {
-            if ui.button("Git 저장소 초기화").clicked() {
+            if ui
+                .button(tr("Initialize Git", "Git 저장소 초기화"))
+                .clicked()
+            {
                 self.propose_git(
                     "vcs.init",
                     json!({"cwd":cwd}),
-                    "이 폴더에서 Git을 시작할까요?".into(),
+                    tr(
+                        "Initialize Git in this folder?",
+                        "이 폴더에서 Git을 시작할까요?",
+                    )
+                    .into(),
                 );
             }
             return;
@@ -490,7 +548,7 @@ impl App {
         if ui
             .add(
                 egui::TextEdit::singleline(&mut self.tools.review.search)
-                    .hint_text("브랜치 검색")
+                    .hint_text(tr("Search branches…", "브랜치 검색"))
                     .desired_width(f32::INFINITY),
             )
             .changed()
@@ -533,7 +591,7 @@ impl App {
                         self.propose_git(
                             "vcs.switchRef",
                             json!({"cwd":cwd,"refName":name}),
-                            format!("{name} 브랜치로 전환할까요?"),
+                            message!("Switch to branch {name}?", "{name} 브랜치로 전환할까요?"),
                         );
                     }
                 }
@@ -542,34 +600,41 @@ impl App {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.tools.review.branch_name)
-                    .hint_text("새 브랜치 이름"),
+                    .hint_text(tr("New branch name", "새 브랜치 이름")),
             );
             let name = self.tools.review.branch_name.trim();
             if ui
                 .add_enabled(
                     !name.is_empty() && !running,
-                    egui::Button::new("생성 및 전환"),
+                    egui::Button::new(tr("Create and switch", "생성 및 전환")),
                 )
                 .clicked()
             {
                 self.propose_git(
                     "vcs.createRef",
                     json!({"cwd":cwd,"refName":name,"switchRef":true}),
-                    format!("{name} 브랜치를 만들까요?"),
+                    message!(
+                        "Create and switch to branch {name}?",
+                        "{name} 브랜치를 만들까요?"
+                    ),
                 );
             }
         });
         if ui
             .add_enabled(
                 !running && self.git["hasUpstream"] == true,
-                egui::Button::new("원격 변경 가져오기"),
+                egui::Button::new(tr("Pull", "원격 변경 가져오기")),
             )
             .clicked()
         {
             self.propose_git(
                 "vcs.pull",
                 json!({"cwd":cwd}),
-                "Fast-forward 방식으로 가져올까요?".into(),
+                tr(
+                    "Pull changes using fast-forward only?",
+                    "Fast-forward 방식으로 가져올까요?",
+                )
+                .into(),
             );
         }
     }
@@ -595,17 +660,18 @@ impl App {
         if self.jobs.busy(Job::Commit) {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Git 작업 진행 중…");
+                ui.label(tr("Running Git action…", "Git 작업 진행 중…"));
             });
             return;
         }
         let files = rows(&self.git["workingTree"], "files");
         let r = &mut self.tools.review;
+        let actions = git_actions();
         egui::ComboBox::from_id_salt("git-action")
-            .selected_text(ACTIONS[r.action].0)
+            .selected_text(actions[r.action].0)
             .width(225.)
             .show_ui(ui, |ui| {
-                for (index, (label, _)) in ACTIONS.iter().enumerate() {
+                for (index, (label, _)) in actions.iter().enumerate() {
                     ui.selectable_value(&mut r.action, index, *label);
                 }
             });
@@ -614,11 +680,11 @@ impl App {
         if commit {
             ui.separator();
             ui.horizontal(|ui| {
-                caption(ui, &format!("파일 {}개", files.len()));
-                if ui.small_button("전체 선택").clicked() {
+                caption(ui, &message!("Files: {}", "파일 {}개", files.len()));
+                if ui.small_button(tr("Select all", "전체 선택")).clicked() {
                     r.excluded.clear();
                 }
-                if ui.small_button("전체 해제").clicked() {
+                if ui.small_button(tr("Deselect all", "전체 해제")).clicked() {
                     r.excluded = files.iter().map(|p| s(p, "path").to_string()).collect();
                 }
             });
@@ -640,7 +706,10 @@ impl App {
                         }
                     }
                     if files.is_empty() {
-                        caption(ui, "커밋할 변경 사항이 없습니다.");
+                        caption(
+                            ui,
+                            tr("No changes to commit.", "커밋할 변경 사항이 없습니다."),
+                        );
                     }
                 });
             ui.separator();
@@ -648,11 +717,17 @@ impl App {
                 egui::TextEdit::multiline(&mut r.message)
                     .desired_rows(3)
                     .desired_width(f32::INFINITY)
-                    .hint_text("커밋 메시지 (비우면 파일 이름을 사용)"),
+                    .hint_text(tr(
+                        "Commit message (optional; defaults to file names)",
+                        "커밋 메시지 (비우면 파일 이름을 사용)",
+                    )),
             );
-            ui.checkbox(&mut r.feature, "새 기능 브랜치에서 커밋");
+            ui.checkbox(
+                &mut r.feature,
+                tr("Commit on new branch", "새 기능 브랜치에서 커밋"),
+            );
         }
-        let (label, action) = ACTIONS[r.action];
+        let (label, action) = actions[r.action];
         let can_submit =
             (!commit || !selected.is_empty()) && !branch.is_empty() && !self.jobs.busy(Job::Git);
         if ui
@@ -662,7 +737,11 @@ impl App {
             let input = json!({"action":action,"actionId":id(),"cwd":cwd,"threadId":self.thread,"projectId":self.project,
                 "expectedBranch":branch,"featureBranch":commit&&r.feature,"commitMessage":r.message,"filePaths":selected});
             let title = if commit {
-                format!("선택한 파일 {}개 · {label}", selected.len())
+                message!(
+                    "Files selected: {} · {label}",
+                    "선택한 파일 {}개 · {label}",
+                    selected.len()
+                )
             } else {
                 label.to_owned()
             };
@@ -700,7 +779,13 @@ impl App {
                             .on_hover_text(item.cwd);
                     }
                     for (name, path) in additional {
-                        if ui.button(format!("+ {name} 워크트리 추가")).clicked() {
+                        if ui
+                            .button(message!(
+                                "+ Add worktree for {name}",
+                                "+ {name} 워크트리 추가"
+                            ))
+                            .clicked()
+                        {
                             self.load(
                                 Job::ChangeRepo,
                                 "workspace.addTaskFolderRepository",
@@ -719,20 +804,32 @@ impl App {
     pub(super) fn diff(&mut self, ui: &mut Ui) {
         if self.resolving_repository() {
             ui.spinner();
-            caption(ui, "저장소 목록 확인 중…");
+            caption(ui, tr("Loading repositories…", "저장소 목록 확인 중…"));
             return;
         }
         self.repository_picker(ui);
         if self.tools.review.preview_only {
             if self.tools.review.tab == 3 {
-                caption(ui, "대화 변경 사항은 전체 작업 폴더 기준입니다.");
+                caption(
+                    ui,
+                    tr(
+                        "Thread changes cover the entire workspace.",
+                        "대화 변경 사항은 전체 작업 폴더 기준입니다.",
+                    ),
+                );
             } else {
-                caption(ui, "저장된 저장소의 변경 사항만 보고 있습니다.");
+                caption(
+                    ui,
+                    tr(
+                        "Previewing changes in the saved repository only.",
+                        "저장된 저장소의 변경 사항만 보고 있습니다.",
+                    ),
+                );
             }
             if ui
                 .add_enabled(
                     self.can_select_repository(),
-                    egui::Button::new("Git 작업 대상으로 선택"),
+                    egui::Button::new(tr("Use for Git actions", "Git 작업 대상으로 선택")),
                 )
                 .clicked()
                 && let Some(source) = self.preview_source()
@@ -745,14 +842,23 @@ impl App {
                 if button(
                     ui,
                     Icon::Branch,
-                    &short(if title.is_empty() { "로컬" } else { title }, 19),
+                    &short(
+                        if title.is_empty() {
+                            tr("Local checkout", "로컬")
+                        } else {
+                            title
+                        },
+                        19,
+                    ),
                     false,
                 )
                 .clicked()
                 {
                     self.show_branches();
                 }
-                if self.git["isRepo"] == true && ui.small_button("Git 작업").clicked() {
+                if self.git["isRepo"] == true
+                    && ui.small_button(tr("Git actions", "Git 작업")).clicked()
+                {
                     self.open_commit();
                 }
                 if self.jobs.busy(Job::Commit) || self.jobs.busy(Job::Branches) {
@@ -764,7 +870,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 chip(ui, message, success());
                 if let Some(url) = self.tools.review.result["pr"]["url"].as_str() {
-                    ui.hyperlink_to("열기", url);
+                    ui.hyperlink_to(tr("Open PR", "열기"), url);
                 }
             });
         }
@@ -772,7 +878,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().button_padding.x = 6.;
             ui.spacing_mut().item_spacing.x = 3.;
-            for (index, label) in TABS.iter().enumerate() {
+            for (index, label) in review_tabs().iter().enumerate() {
                 ui.selectable_value(&mut tab, index as u8, *label);
             }
         });
@@ -790,7 +896,13 @@ impl App {
             let mut sha = r.selected_sha.clone();
             let commits = rows(&r.history, "commits");
             if commits.is_empty() {
-                caption(ui, "기준 브랜치 이후의 커밋이 없습니다.");
+                caption(
+                    ui,
+                    tr(
+                        "No commits since the base branch.",
+                        "기준 브랜치 이후의 커밋이 없습니다.",
+                    ),
+                );
                 return;
             }
             let subject = commits
@@ -820,19 +932,19 @@ impl App {
         if tab == 3 {
             let mut turn = self.tools.review.turn;
             let title = if turn == 0 {
-                "대화 전체".to_owned()
+                tr("Entire thread", "대화 전체").to_owned()
             } else {
-                format!("{turn}번째 작업")
+                message!("Turn {turn}", "{turn}번째 작업")
             };
             egui::ComboBox::from_id_salt("turn")
                 .selected_text(title)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut turn, 0, "대화 전체");
+                    ui.selectable_value(&mut turn, 0, tr("Entire thread", "대화 전체"));
                     for cp in rows(&self.detail, "checkpoints").iter().rev() {
                         if let Some(n) = cp["appRunOrdinal"].as_u64()
                             && s(cp, "scopeId").starts_with("root:")
                         {
-                            ui.selectable_value(&mut turn, n, format!("{n}번째 작업"));
+                            ui.selectable_value(&mut turn, n, message!("Turn {n}", "{n}번째 작업"));
                         }
                     }
                 });
@@ -849,7 +961,7 @@ impl App {
         if !files.is_empty() {
             let mut file = self.tools.review.file.clone();
             let title = if file.is_empty() {
-                format!("전체 파일 ({})", files.len())
+                message!("All files ({})", "전체 파일 ({})", files.len())
             } else {
                 short(&file, 32)
             };
@@ -857,7 +969,7 @@ impl App {
                 .selected_text(title)
                 .width(ui.available_width())
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut file, String::new(), "전체 파일");
+                    ui.selectable_value(&mut file, String::new(), tr("All files", "전체 파일"));
                     for f in files {
                         ui.selectable_value(
                             &mut file,
@@ -875,9 +987,16 @@ impl App {
         let mut compare = false;
         ui.horizontal_wrapped(|ui| {
             let r = &mut self.tools.review;
-            reload = ui.checkbox(&mut r.whitespace, "공백 무시").changed();
+            reload = ui
+                .checkbox(
+                    &mut r.whitespace,
+                    tr("Hide whitespace changes", "공백 무시"),
+                )
+                .changed();
             if !r.file.is_empty() {
-                compare = ui.checkbox(&mut r.side_by_side, "나란히").changed();
+                compare = ui
+                    .checkbox(&mut r.side_by_side, tr("Side by side", "나란히"))
+                    .changed();
             }
         });
         if reload {
@@ -895,10 +1014,10 @@ impl App {
                 return;
             }
             ui.columns(2, |columns| {
-                for (col, (label, field)) in columns
-                    .iter_mut()
-                    .zip([("이전", "oldContents"), ("이후", "newContents")])
-                {
+                for (col, (label, field)) in columns.iter_mut().zip([
+                    (tr("Before", "이전"), "oldContents"),
+                    (tr("After", "이후"), "newContents"),
+                ]) {
                     caption(col, label);
                     egui::ScrollArea::both()
                         .id_salt(field)
@@ -918,15 +1037,27 @@ impl App {
             caption(
                 ui,
                 if tab == 0 {
-                    "커밋되지 않은 변경 사항이 없습니다."
+                    tr(
+                        "No uncommitted changes.",
+                        "커밋되지 않은 변경 사항이 없습니다.",
+                    )
                 } else {
-                    "선택한 범위에 변경 사항이 없습니다."
+                    tr(
+                        "No net changes in this selection.",
+                        "선택한 범위에 변경 사항이 없습니다.",
+                    )
                 },
             );
             return;
         }
         if source["truncated"] == true {
-            ui.colored_label(error_color(), "패치가 너무 커서 일부만 표시합니다.");
+            ui.colored_label(
+                error_color(),
+                tr(
+                    "This patch is too large to show in full.",
+                    "패치가 너무 커서 일부만 표시합니다.",
+                ),
+            );
         }
         let mut visible = r.file.is_empty();
         let lines: Vec<_> = patch
@@ -961,7 +1092,7 @@ impl App {
                 ),
                 error_color(),
             );
-            if ui.small_button("패치 복사").clicked() {
+            if ui.small_button(tr("Copy patch", "패치 복사")).clicked() {
                 ui.ctx().copy_text(lines.join("\n") + "\n");
             }
         });

@@ -327,8 +327,9 @@ impl App {
         let width = (size.x - 82.).clamp(340., if self.settings.tab == 8 { 954. } else { 820. });
         let height = (size.y - 143.).clamp(215., 690.);
         egui::Window::new(crate::locale::tr(
-            "Code · Rust Settings",
-            "Code · Rust 설정",
+            // The persisted ID below never depends on the display language.
+            "Athena · Settings",
+            "Athena · 설정",
         ))
         .id(egui::Id::new("preferences"))
         .open(&mut open)
@@ -1020,7 +1021,7 @@ impl App {
     }
 
     fn about(&mut self, ui: &mut Ui) {
-        heading(ui, "Code · Rust");
+        heading(ui, "Athena");
         caption(
             ui,
             crate::locale::tr(

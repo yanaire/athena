@@ -11,6 +11,16 @@ pub(crate) enum Language {
     #[serde(rename = "ko")]
     Korean,
 }
+impl Language {
+    pub(crate) fn window_title(self, raised: bool) -> &'static str {
+        match (self, raised) {
+            (Self::English, false) => "Athena  |  Unofficial T3 Code fork",
+            (Self::Korean, false) => "Athena  |  비공식 T3 Code 포크",
+            (Self::English, true) => "● Athena · New activity",
+            (Self::Korean, true) => "● Athena · 새 활동",
+        }
+    }
+}
 impl<'de> Deserialize<'de> for Language {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(d)?;

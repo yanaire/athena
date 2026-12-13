@@ -51,6 +51,7 @@ pub struct Inbox {
     initialized: bool,
     attention: bool,
     raised: bool,
+    last_caption: Option<&'static str>,
     visit: Option<(String, String)>,
     suppressed: Option<String>,
     child: HashMap<String, Phase>,
@@ -81,6 +82,13 @@ fn clock() -> i64 {
     Utc::now().timestamp_millis()
 }
 impl Inbox {
+    fn changed_caption(&mut self, language: crate::locale::Language) -> Option<&'static str> {
+        // inbox_tick runs before Settings::apply. Use this window's profile,
+        // not the language of whichever window rendered the previous frame.
+        let caption = language.window_title(self.raised);
+        (self.last_caption.replace(caption) != Some(caption)).then_some(caption)
+    }
+
     pub fn switched(&mut self) {
         self.visit = None;
         self.suppressed = None;
@@ -380,23 +388,16 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
                 UserAttentionType::Reset,
             ));
-            ctx.send_viewport_cmd(ViewportCommand::Title(
-                tr(
-                    "Code · Rust  |  Unofficial T3 Code fork",
-                    "Code · Rust  |  비공식 T3 Code 포크",
-                )
-                .into(),
-            ));
             self.inbox.raised = false;
         }
         if std::mem::take(&mut self.inbox.attention) && enabled && !focused {
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
                 UserAttentionType::Informational,
             ));
-            ctx.send_viewport_cmd(ViewportCommand::Title(
-                tr("● Code · Rust · New activity", "● Code · Rust · 새 활동").into(),
-            ));
             self.inbox.raised = true;
+        }
+        if let Some(title) = self.inbox.changed_caption(self.settings.prefs.locale) {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.into()));
         }
         if !focused
             || self.jobs.busy(Job::Visit)

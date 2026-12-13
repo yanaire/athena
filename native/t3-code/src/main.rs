@@ -88,10 +88,12 @@ fn main() -> Result<std::process::ExitCode> {
     let service = runtime.block_on(NativeHost::start(opts))?;
     let workspace = service.workspace();
     let handle = runtime.handle().clone();
-    let icon = mark::icon(192);
+    let icon = mark::icon();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1360., 880.])
+            // Use a distinct caption, keeping the existing eframe application ID.
+            .with_title(locale::Language::default().window_title(false))
             .with_min_inner_size([840., 560.])
             .with_icon(Arc::new(icon))
             .with_app_id("local.t3code.rust"),

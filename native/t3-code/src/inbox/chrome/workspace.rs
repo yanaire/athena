@@ -3,6 +3,8 @@
 use super::*;
 use crate::panels::Panel;
 
+mod outputs;
+
 pub(crate) const WORKSPACE_MARGIN: egui::Margin = egui::Margin {
     left: 20,
     right: 13,
@@ -20,12 +22,18 @@ pub(crate) struct Workspace<'a> {
     pub panel: Panel,
     pub previous: Panel,
     pub inline: Option<details::Toggle>,
+    #[cfg(feature = "athena-preview")]
+    pub outputs: Option<egui::Id>,
 }
 
 pub(crate) struct Bar {
     pub title: Response,
     pub reveal: bool,
     pub panel: Option<Panel>,
+    #[cfg(feature = "athena-preview")]
+    pub expand_outputs: bool,
+    #[cfg(test)]
+    outputs: Response,
 }
 
 fn label(config: &Value, command: &str, name: &str) -> String {
@@ -102,7 +110,10 @@ impl Workspace<'_> {
                 .ceil()
         };
         let project = paint::project_name(self.project);
-        let available = (ui.available_width() - TOOLS - 12.).max(0.);
+        let slot = outputs::Slot::measure(ui, self.panel);
+        #[cfg(feature = "athena-preview")]
+        let expand_outputs = outputs::panel_badge(ui, scope, &slot);
+        let available = (ui.available_width() - slot.trailing - 12.).max(0.);
         let project_width = (measure(project, 15.) + 20.)
             .min(available * 0.42)
             .min(available - 78.);
@@ -128,7 +139,7 @@ impl Workspace<'_> {
                 muted(),
             );
         }
-        let width = width.min((ui.available_width() - TOOLS - 8.).max(ICON));
+        let width = width.min((ui.available_width() - slot.trailing - 8.).max(ICON));
         let (_, rect) = ui.allocate_space(vec2(width, ICON));
         let title = ui.interact(rect, scope.with("title"), Sense::click());
         title.widget_info(|| {
@@ -165,11 +176,18 @@ impl Workspace<'_> {
         let title = title
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(format!("{name}\n{}", tr("Thread settings", "대화 설정")));
-        ui.add_space((ui.available_width() - TOOLS).max(0.));
+        ui.add_space((ui.available_width() - slot.trailing).max(0.));
+        let outputs = self.outputs_button(ui, scope, slot.width);
+        ui.add_space((ui.available_width() - slot.tools).max(0.));
         let panel = ui
             .push_id(scope.with("panels"), |ui| self.actions(ui))
-            .inner;
+            .inner
+            .or_else(|| outputs::request(&outputs));
         Bar {
+            #[cfg(feature = "athena-preview")]
+            expand_outputs,
+            #[cfg(test)]
+            outputs,
             title,
             reveal,
             panel,
@@ -228,6 +246,7 @@ impl Workspace<'_> {
                 }
             }
         });
+        ui.add_space((ui.available_width() - (2. * ICON + GAP)).max(0.));
         let terminal = control(ui, ICON, "terminal", tr("Terminal", "터미널"));
         decorate(
             ui,
@@ -247,10 +266,14 @@ impl Workspace<'_> {
             next = Some(Panel::Terminal);
         }
         let choice = panel_choice(active, self.previous);
-        let name = entries
-            .iter()
-            .find(|(p, _, _)| *p == choice)
-            .map_or(tr("Side chat", "사이드 채팅"), |(_, name, _)| *name);
+        let name = match choice {
+            #[cfg(feature = "athena-preview")]
+            Panel::AthenaPreview => outputs::caption(),
+            _ => entries
+                .iter()
+                .find(|(p, _, _)| *p == choice)
+                .map_or(tr("Side chat", "사이드 채팅"), |(_, name, _)| *name),
+        };
         let text = if is_ko() {
             format!(
                 "오른쪽 패널 · {name} {}",

@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::tr;
 use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
@@ -51,7 +52,7 @@ impl Answers {
         card().show(ui,|ui|{
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui|{
-                chip(ui,"비공개 입력",accent());
+                chip(ui,tr("Private input", "비공개 입력"),accent());
                 ui.strong(s(item,"label"));
             });
             ui.label(s(item,"reason"));
@@ -59,9 +60,9 @@ impl Answers {
                 ui.hyperlink(url);
             }
             if files{
-                ui.label(RichText::new("에이전트가 실행하는 명령에서 이 값을 읽을 수 있습니다. 파일은 24시간 후 자동 삭제됩니다.").color(accent()));
+                ui.label(RichText::new(tr("The agent’s commands can read this input in private files. Files are scheduled for cleanup after 24 hours.", "에이전트가 실행하는 명령에서 이 값을 읽을 수 있습니다. 파일은 24시간 뒤부터 자동 정리 대상입니다.")).color(accent()));
             }else{
-                caption(ui,"대화 기록에 값이 저장되지 않습니다. 에이전트에는 일회용 참조만 전달됩니다.");
+                caption(ui,tr("The value stays out of chat. The agent receives only a one-time reference.", "대화 기록에 값이 저장되지 않습니다. 에이전트에는 일회용 참조만 전달됩니다."));
             }
             let mut valid=true;
             egui::ScrollArea::vertical().id_salt(("private",request)).max_height(210.).show(ui,|ui|{
@@ -69,9 +70,9 @@ impl Answers {
                 if fields.is_empty(){
                     let providers=&config["settings"]["secretProviders"];
                     if let Some(map)=providers.as_object().filter(|m|!m.is_empty()){
-                        let label=if secret.provider.is_empty(){"직접 입력"}else{s(&providers[&secret.provider],"label")};
+                        let label=if secret.provider.is_empty(){tr("Enter manually", "직접 입력")}else{s(&providers[&secret.provider],"label")};
                         egui::ComboBox::from_id_salt(("secret-source",request)).selected_text(label.to_owned()).show_ui(ui,|ui|{
-                            ui.selectable_value(&mut secret.provider,String::new(),"직접 입력");
+                            ui.selectable_value(&mut secret.provider,String::new(),tr("Enter manually", "직접 입력"));
                             for (key,v) in map{ui.selectable_value(&mut secret.provider,key.clone(),s(v,"label"));}
                         });
                     }
@@ -94,13 +95,13 @@ impl Answers {
                 }
             });
             ui.horizontal(|ui|{
-                let text=if files{"파일로 전달"}else{"참조 전달"};
+                let text=if files{tr("Share via file", "파일로 전달")}else{tr("Share reference", "참조 전달")};
                 if ui.add_enabled(enabled&&valid,egui::Button::new(text).fill(accent())).clicked(){
                     result=Some(if !secret.provider.is_empty(){json!({"type":"reference","reference":{"provider":secret.provider,"reference":secret.reference}})}
                         else if fields.is_empty(){json!({"type":"save","secret":secret.fields[""]})}
                         else{json!({"type":"save","values":secret.fields})});
                 }
-                if ui.add_enabled(enabled,egui::Button::new("거절")).clicked(){result=Some(json!({"type":"decline"}));}
+                if ui.add_enabled(enabled,egui::Button::new(tr("Decline", "거절"))).clicked(){result=Some(json!({"type":"decline"}));}
                 if !enabled{ui.spinner();}
             });
         });
@@ -110,3 +111,6 @@ impl Answers {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;
