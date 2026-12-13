@@ -1,4 +1,4 @@
-name: Diagnose Windows DX12 in an isolated T3 Rust build
+name: Check Windows DX12 allocator alignment in an isolated T3 Rust build
 
 # One diagnostic only. Nothing in this job updates the repository or ships an app.
 on:
@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Resolve a temporary manifest and check all three feature trees
+      - name: Resolve the same manifest, align DX12 types and check all three feature trees
         shell: python
         run: |
           import hashlib, io, json, os, re, subprocess, sys, tomllib, zipfile
@@ -52,13 +52,16 @@ jobs:
           check(commit == os.environ["GITHUB_SHA"], "Unexpected checkout")
           job = ".github/workflows/check-t3-windows-dx12.yml"
           check(run("git", "diff", "--no-renames", "--name-status", "HEAD^", "HEAD", "--", job)
-                .decode().strip() == "A\t" + job, "Run only on first addition of this diagnostic")
+                .decode().strip() == "M\t" + job
+                and sha(run("git", "show", "HEAD^:" + job))
+                == "441788887160505959b1d0a45a4acb5fadf3b4c532826e3e359ea80e98146e3b",
+                "Run only on the reviewed successor to the first diagnostic")
           checkout = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           runner = Path(os.environ["RUNNER_TEMP"]).resolve()
           check(checkout not in (runner, *runner.parents), "Expected temp outside checkout")
           probe = checkout / ".github/scripts/t3-portable-window.py"
           probe_sha = sha(probe.read_bytes().replace(b"\r\n", b"\n"))
-          check(probe_sha == "6f191ca79f95b71904731332665aa52f5c3f0d5599f90f198f878d21271e0f23",
+          check(probe_sha == "6a80c007275c1794547b7b9468790927f626e5d06ba4b33a991820a8bd6cf06f",
                 "Review the portable probe before using a different revision")
 
           # Export the exact tracked source, not the Windows checkout's converted line endings.
@@ -136,14 +139,32 @@ jobs:
           # Reuse the committed lock as the resolver input. Never replace existing pins.
           print("Resolving the one Windows feature change", flush=True)
           run(*cargo, "fetch", "--target", windows, timeout=600)
+          # R51 selected windows 0.54 for the new allocator, but wgpu-hal directly
+          # passes it windows 0.58 types (E0308). Re-resolve only that new crate,
+          # with the same version, using Cargo and the already fetched registry.
+          first = lock.read_bytes()
+          check(sha(first) == "adedc4f43c738b9442f0c785339ee443521e6e95c7696e6cc33035bf052b7caa",
+                "Unexpected first resolution; review before aligning allocator types")
+          run(*cargo, "update", "-p", "gpu-allocator@0.27.0", "--precise", "0.27.0", "--offline")
           generated = lock.read_bytes()
-          old, new = packages(original), packages(generated)
+          old, provisional, new = packages(original), packages(first), packages(generated)
+          allocator = ("gpu-allocator", "0.27.0")
+          check(provisional.keys() == new.keys() and all(
+              provisional[k] == new[k] for k in new if k != allocator
+          ) and provisional[allocator]["checksum"] == new[allocator]["checksum"],
+                "Allocator alignment changed another package or pin")
+          initial_edges, final_edges = edges(provisional), edges(new)
+          check(initial_edges - final_edges == {("gpu-allocator 0.27.0", "windows 0.54.0")}
+                and final_edges - initial_edges == {("gpu-allocator 0.27.0", "windows 0.58.0")}
+                and ("wgpu-hal 27.0.4", "windows 0.58.0") in final_edges
+                and ("cpal 0.16.0", "windows 0.54.0") in final_edges,
+                "Expected only the new GPU allocator to align with wgpu-hal, leaving CPAL unchanged")
           for key, previous in old.items():
               current = new.get(key)
               if not current or any(current.get(k) != previous.get(k) for k in ("source", "checksum")):
                   raise SystemExit("Existing dependency changed, review required: " + " ".join(key))
           added = sorted(" ".join(key) for key in new.keys() - old.keys())
-          previous_edges, next_edges = edges(old), edges(new)
+          previous_edges, next_edges = edges(old), final_edges
           for parent, dependency in sorted(previous_edges - next_edges):
               raise SystemExit("Dependency edge changed, review required: " + parent + " -> " + dependency)
           changed = sorted(next_edges - previous_edges)
@@ -161,6 +182,7 @@ jobs:
           check(lock.read_bytes() == generated and manifest.read_bytes() == candidate, "Inputs changed")
           proof = dict(commit=commit, compiler="1.100.1", original_manifest=sha(initial),
                        manifest=sha(candidate), original_lock=sha(original), lock=sha(generated),
+                       first_lock=sha(first), allocator_aligned=True,
                        probe=probe_sha, target=windows, added=added, added_edges=changed,
                        before={k: sha(v) for k, v in before.items()}, after={k: sha(v) for k, v in after.items()},
                        wgpu_features=sorted(backends), existing_pins_preserved=True)
@@ -277,6 +299,7 @@ jobs:
                             version_exit=info.returncode, smoke_rejection_exit=denied.returncode)
               # Poll this release process only. No foreground input, screen capture or signing.
               # Windows exit diagnostics are fixed categories and phase flags, never child output.
+              # macOS Quit also requires the fixed host-stop receipt and actual marker removal.
               import runpy
               try:
                   script = Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/t3-portable-window.py"
