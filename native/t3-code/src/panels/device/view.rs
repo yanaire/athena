@@ -36,6 +36,7 @@ pub(super) struct View {
     latest: Option<Arc<FrameData>>,
     gesture: Option<(Pos2, Instant)>,
     text: String,
+    intent: TextIntent,
     error: Option<Failure>,
     paused: watch::Sender<bool>,
 }
@@ -118,6 +119,7 @@ impl View {
             latest: None,
             gesture: None,
             text: String::new(),
+            intent: TextIntent::default(),
             error: None,
             paused,
         }
@@ -288,23 +290,117 @@ impl View {
                     }
                 }
             });
-            ui.horizontal(|ui| {
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.text)
-                        .hint_text(tr("Enter text for the device", "기기에 텍스트 입력"))
-                        .desired_width((ui.available_width() - 56.).max(70.)),
-                );
-                if (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    || button(ui, Icon::Send, "", false)
-                        .on_hover_text(tr("Send to device", "기기에 입력"))
-                        .clicked())
-                    && !self.text.is_empty()
-                {
-                    let text = std::mem::take(&mut self.text);
-                    self.dispatch(json!({"type":"text","text":text}));
-                }
-            });
+            ui.horizontal(|ui| self.text_controls(ui));
         });
+    }
+
+    fn text_controls(&mut self, ui: &mut Ui) {
+        // A replacement stream must not inherit focus, undo history or a held click.
+        let visit = *self
+            .intent
+            .first_pass
+            .get_or_insert_with(|| ui.ctx().cumulative_pass_nr());
+        let id = ui.make_persistent_id(("device-text", visit));
+        let input = ui.add(
+            egui::TextEdit::singleline(&mut self.text)
+                .id(id)
+                .return_key(None)
+                .hint_text(tr("Enter text for the device", "기기에 텍스트 입력"))
+                .desired_width((ui.available_width() - 56.).max(70.)),
+        );
+        let send = ui
+            .push_id(id, |ui| button(ui, Icon::Send, "", false))
+            .inner
+            .on_hover_text(tr("Send to device", "기기에 입력"));
+        let active = ui.is_enabled() && ui.is_visible() && self.ready() && !*self.paused.borrow();
+        if !self.intent.submit(&input, &send, active) || self.text.is_empty() {
+            return;
+        }
+        // A failed handoff leaves the editable draft here. Never queue a retry.
+        if let Ok(slot) = self.input.try_reserve() {
+            let text = std::mem::take(&mut self.text);
+            slot.send(json!({"type":"text","text":text}));
+            input.surrender_focus();
+        } else {
+            self.error = Some(Failure::Busy);
+        }
+    }
+}
+
+#[derive(Default)]
+struct TextIntent {
+    first_pass: Option<u64>,
+    composing: bool,
+    pressed: bool,
+}
+
+impl TextIntent {
+    fn submit(&mut self, input: &egui::Response, send: &egui::Response, active: bool) -> bool {
+        use egui::{Event, ImeEvent, Key, PointerButton};
+        let owns_input = input.has_focus();
+        let editing = owns_input && !input.gained_focus() && input.interact_rect.is_positive();
+        let focused = send.has_focus() && !send.gained_focus();
+        let clicked = send.clicked() && send.interact_rect.is_positive();
+        let pointer = send.clicked_by(PointerButton::Primary);
+        input.ctx.input(|i| {
+            // Check the entire original frame for ambiguity, but never resurrect
+            // a key already consumed by an IME or a shortcut.
+            let mut clean = active && i.focused && !self.composing && !input.changed();
+            // A new edit after a missed IME end recovers the field. A preedit
+            // in this same frame still takes precedence, in either event order.
+            if owns_input && input.changed() {
+                self.composing = false;
+            }
+            let mut key = None;
+            for event in &i.raw.events {
+                match event {
+                    Event::Ime(ImeEvent::Preedit(text)) => {
+                        if owns_input {
+                            self.composing = !text.is_empty();
+                        }
+                        clean = false;
+                    }
+                    Event::Ime(ImeEvent::Commit(_)) => {
+                        self.composing = false;
+                        clean = false;
+                    }
+                    Event::Ime(ImeEvent::Disabled) => self.composing = false,
+                    Event::Key {
+                        key: k,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                        ..
+                    } => {
+                        clean &= !repeat && modifiers.is_none() && key.is_none();
+                        key = Some(*k);
+                    }
+                    Event::Text(text) if focused && text == " " && i.key_pressed(Key::Space) => {}
+                    Event::Text(_) | Event::Paste(_) | Event::Cut | Event::WindowFocused(_) => {
+                        clean = false;
+                    }
+                    _ => {}
+                }
+            }
+            if i.pointer.primary_pressed() {
+                self.pressed = send.is_pointer_button_down_on() || pointer;
+            }
+            self.pressed &= clean && key.is_none();
+            let pressed = self.pressed;
+            self.pressed &= i.pointer.primary_down();
+            if !clean {
+                return false;
+            }
+            if let Some(key) = key {
+                return !i.pointer.any_pressed()
+                    && !i.pointer.any_released()
+                    && !i.pointer.any_down()
+                    && i.key_pressed(key)
+                    && (editing && key == Key::Enter
+                        || focused && clicked && matches!(key, Key::Enter | Key::Space));
+            }
+            clicked && (!pointer || pressed)
+        })
     }
 }
 
