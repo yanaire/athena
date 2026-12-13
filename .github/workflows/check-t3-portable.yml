@@ -118,6 +118,7 @@ jobs:
                             executable_sha256=original, zip_sha256=archive_sha,
                             version_exit=info.returncode, smoke_rejection_exit=denied.returncode)
               # Poll this release process only. No foreground input, screen capture or signing.
+              # Windows exit diagnostics are fixed categories and phase flags, never child output.
               import runpy
               try:
                   script = Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/t3-portable-window.py"

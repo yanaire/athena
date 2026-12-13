@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import threading
 
 
 def preflight(windows):
@@ -124,7 +125,80 @@ def windows_probe():
     return observe
 
 
-def ready(state, project):
+def windows_category(data):
+    # src/main.rs wraps eframe's Display error. Never report the rest of
+    # these messages (it may include system paths, environment or app data).
+    prefix = b"Error: Native window failed: "
+    kinds = set()
+    for line in data.splitlines():
+        if line.startswith(prefix):
+            detail = line[len(prefix):]
+            if detail.strip() == b"egui_glow: OpenGL: egui_glow requires opengl 2.0+.":
+                kinds.add("gl-too-old")
+            elif detail.startswith(b"egui_glow: "):
+                kinds.add("gl-painter")
+            elif detail.startswith(b"Found no glutin configs matching the template:"):
+                kinds.add("glutin-config")
+            elif detail.startswith(b"glutin error:"):
+                kinds.add("glutin")
+            elif detail.startswith((b"winit error:", b"winit EventLoopError:")):
+                kinds.add("winit")
+            else:
+                kinds.add("window")
+        elif line.startswith(b"thread 'main'") and b" panicked at " in line:
+            kinds.add("panic")
+    return kinds.pop() if len(kinds) == 1 else "unknown"
+
+
+class WindowsExit:
+    """Drain just this hosted child's pipe while the existing window checks run."""
+
+    def __init__(self, pipe):
+        self.marker_seen = False
+        self.category = "unknown"
+        self.reader = threading.Thread(target=self.drain, args=(pipe,), daemon=True)
+        self.reader.start()
+
+    def drain(self, pipe):
+        # Keep at most 16 KiB. Always keep draining so a full Windows pipe
+        # cannot block the app. Truncated, unreadable or mixed output is unknown.
+        try:
+            data = bytearray()
+            limit = 16384
+            with pipe:
+                while chunk := pipe.read(4096):
+                    if len(chunk) > limit - len(data):
+                        data.clear()
+                        limit = -1
+                    else:
+                        data.extend(chunk)
+            if limit > 0:
+                self.category = windows_category(data)
+        except Exception:
+            self.category = "unknown"
+
+    def failed(self, code, state, project, closing):
+        self.reader.join(timeout=.5)
+        category = "unknown" if self.reader.is_alive() else self.category
+        if code == 77:  # server/src/policy/tools.rs
+            category = "policy"
+        elif code & 0xffffffff in (0xc000007b, 0xc0000135, 0xc0000139, 0xc0000142):
+            category = "loader"  # Microsoft MS-ERREF: image, DLL, export or DLL init
+        if state.is_symlink() or state.resolve() != state:
+            raise SystemExit("Unexpected hosted profile path")
+        phases = {}
+        saved = ready(state, project, phases)
+        self.marker_seen |= (state / 'local-control.json').is_file()
+        # A clean host may already have removed its marker between polls.
+        raise SystemExit(
+            f"Windows release GUI failed: exit={int(code)} kind={category} closing={closing} "
+            f"profile={state.is_dir()} database={(state / 't3-code.sqlite').is_file()} "
+            f"workspace_verified={phases.get('workspace', False)} marker_seen={self.marker_seen} "
+            f"window_saved={saved}"
+        )
+
+
+def ready(state, project, phases=None):
     # Only aggregate counts from this synthetic profile. Do not read local-control.json.
     db = state / "t3-code.sqlite"
     if not db.exists():
@@ -158,6 +232,8 @@ def ready(state, project):
         return False  # not initialized yet; never treat a DB error as success
     if counts[2:4] != (0, 0):
         raise SystemExit("Unexpected work in the empty hosted profile")
+    if phases is not None:
+        phases["workspace"] = counts[:4] == (1, 1, 0, 0)
     return counts == (1, 1, 0, 0, 1)
 
 
@@ -190,15 +266,25 @@ def verify(root, app, version, expected, digest):
     if app.is_symlink() or digest(app) != expected or state.is_symlink() or state.exists():
         raise SystemExit("Unexpected GUI input")
     marker = state / "local-control.json"
+    diagnostics = None
+    capture = dict(stderr=subprocess.PIPE, bufsize=0) if windows else dict(stderr=subprocess.DEVNULL)
     child = subprocess.Popen([str(app), str(project), "--base-dir", str(state)],
                              cwd=project, env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdout=subprocess.DEVNULL, **capture)
     try:
+        if windows:
+            diagnostics = WindowsExit(child.stderr)
         deadline, previous = time.monotonic() + 30, 0
         while time.monotonic() < deadline:
-            if child.poll() is not None:
+            code = child.poll()
+            if code is not None:
+                if diagnostics:
+                    diagnostics.failed(code, state, project, closing=False)
                 raise SystemExit("Native app stopped before window verification")
-            window = observe(child) if marker.is_file() and ready(state, project) else 0
+            host_marker = marker.is_file()
+            if diagnostics and host_marker:
+                diagnostics.marker_seen = True
+            window = observe(child) if host_marker and ready(state, project) else 0
             if window and window == previous and child.poll() is None:
                 observe(child, window)  # revalidate the same process and window before closing
                 break
@@ -206,7 +292,10 @@ def verify(root, app, version, expected, digest):
             time.sleep(.3)
         else:
             raise SystemExit("No persistent native window with a saved synthetic workspace")
-        if child.wait(timeout=10) != 0 or not ready(state, project) or digest(app) != expected:
+        code = child.wait(timeout=10)
+        if diagnostics and code:
+            diagnostics.failed(code, state, project, closing=True)
+        if code != 0 or not ready(state, project) or digest(app) != expected:
             raise SystemExit("Unexpected application exit, profile state or executable")
         # The macOS application Quit path is distinct from a window-close event.
         removed = not marker.exists()
@@ -221,3 +310,5 @@ def verify(root, app, version, expected, digest):
         if child.poll() is None:  # error cleanup only; never count this as a normal exit
             child.kill()
             child.wait(timeout=5)
+        if diagnostics:
+            diagnostics.reader.join(timeout=.5)
