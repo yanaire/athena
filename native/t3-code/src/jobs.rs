@@ -67,6 +67,7 @@ pub enum Job {
     GrantFolder,
     System,
     Settings,
+    ModelFavorite,
     ProviderSettings,
     Bindings,
     CustomKeys,

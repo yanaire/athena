@@ -10,6 +10,7 @@ use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
 mod binding_labels;
+mod favorites;
 mod keyboard;
 mod path_completion;
 mod picker;
@@ -345,6 +346,7 @@ impl PermissionRequest {
 
 #[derive(Default)]
 pub struct Commands {
+    favorite_change: Option<favorites::Change>,
     permission_request: Option<PermissionRequest>,
     pub palette: bool,
     pub(crate) picker: picker::Picker,
@@ -962,7 +964,7 @@ impl App {
         // an omitted or hidden menu when the conversation becomes visible.
         self.commands.permission_request = None;
         if self.commands.picker.open() {
-            self.model_window(ctx);
+            self.model_window_with_settings(ctx);
         }
         if self.commands.palette {
             let visit = self.palette_visit();

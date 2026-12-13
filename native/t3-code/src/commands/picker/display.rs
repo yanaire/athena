@@ -231,7 +231,7 @@ fn focus(ui: &Ui, rect: Rect) {
         .rect_stroke(rect, 5, Stroke::new(1.3_f32, accent()), StrokeKind::Inside);
 }
 
-fn star(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
+fn star(ui: &Ui, center: Pos2, radius: f32, color: Color32, filled: bool) {
     let mut points = Vec::with_capacity(11);
     let mut fill = egui::Mesh::default();
     fill.colored_vertex(center, color);
@@ -245,7 +245,9 @@ fn star(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
             fill.add_triangle(0, n, n + 1);
         }
     }
-    ui.painter().add(egui::Shape::mesh(fill));
+    if filled {
+        ui.painter().add(egui::Shape::mesh(fill));
+    }
     ui.painter()
         .add(egui::Shape::line(points, Stroke::new(1.0_f32, color)));
 }
@@ -375,7 +377,7 @@ pub(super) fn tab(
         text_color()
     };
     match scope {
-        Scope::Favorites => star(ui, r.center(), 9., ink()),
+        Scope::Favorites => star(ui, r.center(), 9., ink(), true),
         Scope::Instance(_, _) => badge(ui, r.center(), name, mark, 9., color),
         Scope::All => {
             for x in [-4., 4.] {
@@ -393,16 +395,56 @@ pub(super) fn tab(
     response.on_hover_text(name)
 }
 
+pub(super) struct Star {
+    pub(super) saved: bool,
+    pub(super) editable: bool,
+    pub(super) hover_only: bool,
+}
+
 pub(super) fn model(
     ui: &mut Ui,
     item: &Item<'_>,
     active: bool,
     highlight: bool,
     qualified: bool,
-    favorite: bool,
-) -> Response {
-    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::click());
+    Star {
+        saved: favorite,
+        editable,
+        hover_only,
+    }: Star,
+) -> (Response, Response) {
+    let (id, r) = ui.allocate_space(vec2(ui.available_width(), 32.));
+    // Permanently reserve the right edge; a read-only star is not a model
+    // click, and clipping or hovering must never move the target.
+    let mut pick = r;
+    pick.max.x = (r.right() - 36.).max(r.left());
+    let mut action = r;
+    action.min.x = pick.right() + 1.;
+    let response = ui.interact(pick, id, Sense::click());
+    let button = ui.interact(
+        action,
+        id.with(("star", favorite, editable)),
+        if editable {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let label_star = if !editable {
+        tr("Favorites are read-only", "즐겨찾기는 읽기 전용입니다")
+    } else if favorite {
+        tr("Remove from favorites", "즐겨찾기에서 삭제")
+    } else {
+        tr("Add to favorites", "즐겨찾기에 추가")
+    };
     let title = item.title();
+    button.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            editable,
+            format!("{label_star}: {title} · {}", item.key.slug),
+        )
+    });
     let mut description = format!("{title} · {}", item.key.slug);
     if favorite {
         description.push_str(tr(" · Favorite", " · 즐겨찾기"));
@@ -421,12 +463,15 @@ pub(super) fn model(
         } else {
             Color32::from_gray(232)
         };
-        if highlight || response.hovered() {
+        let hover = response.hovered() || button.hovered();
+        if highlight || hover {
             ui.painter()
                 .rect_filled(r, 4, if highlight { color } else { hover_fill() });
         }
         if response.has_focus() {
-            focus(ui, r);
+            focus(ui, pick);
+        } else if button.has_focus() {
+            focus(ui, action.shrink(2.));
         }
         badge(
             ui,
@@ -438,7 +483,7 @@ pub(super) fn model(
         );
         let mut caption = r;
         caption.min.x += 32.;
-        caption.max.x -= 8. + if active { 22. } else { 0. } + if favorite { 24. } else { 0. };
+        caption.max.x = pick.right() - if active { 24. } else { 2. };
         let end = label(
             ui,
             caption,
@@ -453,11 +498,19 @@ pub(super) fn model(
                 Stroke::new(1.2_f32, muted()),
             ));
         }
-        if favorite {
-            star(ui, r.right_center() - vec2(20., 0.), 5., muted());
+        if (favorite && !hover_only) || highlight || hover || button.has_focus() {
+            let color = if favorite {
+                Color32::from_rgb(195, 137, 32)
+            } else {
+                muted()
+            };
+            star(ui, r.right_center() - vec2(20., 0.), 5., color, favorite);
         }
     }
-    response.on_hover_text(description)
+    (
+        response.on_hover_text(description),
+        button.on_hover_text(label_star),
+    )
 }
 
 impl Search {

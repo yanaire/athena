@@ -5,6 +5,7 @@ mod cycle_keys;
 mod docked;
 mod interrupted;
 mod query_left;
+mod stars;
 
 // Real egui input. Capture only the arguments that may reach change_model;
 // no workspace, host, configuration writes or provider invocation.
@@ -19,6 +20,8 @@ struct Driver {
     generation: u64,
     clock: (i64, u64),
     sent: Vec<(String, String)>,
+    allow_favorites: bool,
+    starred: Vec<FavoriteIntent>,
     painted: Vec<String>,
     drawn: Vec<(String, Pos2)>,
     icons: Vec<(egui::TextureId, Pos2)>,
@@ -58,6 +61,8 @@ impl Driver {
             generation: 1,
             clock: (1, 1),
             sent: vec![],
+            allow_favorites: false,
+            starred: vec![],
             painted: vec![],
             drawn: vec![],
             icons: vec![],
@@ -141,16 +146,28 @@ impl Driver {
                 let step = picker.provider_step(ctx, &self.config, composing, |when| {
                     when.is_null() || s(when, "name") == "modelPickerOpen"
                 });
-                if let Some(request) =
-                    picker.window(ctx, &self.config, composing, active, self.status, step)
-                    && let Some(pair) = self.commands.picker.checked(
+                let input = WindowInput {
+                    composing,
+                    allow_favorites: self.allow_favorites,
+                    step,
+                };
+                match picker.window(ctx, &self.config, active, self.status, input) {
+                    Some(Pick::Model(ticket)) => self.sent.extend(self.commands.picker.checked(
                         self.visit(),
                         &self.config,
                         &self.detail,
-                        request,
-                    )
-                {
-                    self.sent.push(pair);
+                        ticket,
+                    )),
+                    Some(Pick::Favorite(request)) => {
+                        self.starred.extend(self.commands.picker.checked_favorite(
+                            self.visit(),
+                            &self.config,
+                            &self.detail,
+                            self.allow_favorites,
+                            request,
+                        ))
+                    }
+                    None => {}
                 }
             },
         );

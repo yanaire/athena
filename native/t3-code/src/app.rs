@@ -481,6 +481,10 @@ impl App {
 
     fn receive(&mut self, reply: Reply) {
         let job = reply.job;
+        if job == Job::ModelFavorite {
+            self.favorite_reply(reply, self.archive_changed_through);
+            return;
+        }
         if job == Job::ApplyPermission {
             self.permission_reply(reply);
             return;

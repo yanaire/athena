@@ -17,6 +17,7 @@ mod transfer;
 use transfer::Barrier;
 mod search;
 mod slash;
+mod star;
 use filters::Scope;
 
 #[derive(PartialEq)]
@@ -81,6 +82,7 @@ struct Item<'a> {
     sub: &'a str,
     group: Option<&'a str>,
     barrier: Barrier,
+    local_environment: bool,
 }
 
 impl Item<'_> {
@@ -89,7 +91,7 @@ impl Item<'_> {
     }
 }
 
-fn valid_instance_id(id: &str) -> bool {
+pub(super) fn valid_instance_id(id: &str) -> bool {
     id.len() <= 64
         && id.starts_with(|c: char| c.is_ascii_alphabetic())
         && id
@@ -168,6 +170,9 @@ fn items<'a>(config: &'a Value, project: &str) -> Vec<Item<'a>> {
             label.to_owned()
         };
         let mark = display::driver_mark(config, p);
+        let local_environment = p
+            .get("environmentId")
+            .is_none_or(|id| id == &config["environment"]["environmentId"]);
         let entry = &settings["providerInstances"][id];
         let profile = Id::new((
             s(p, "driver"),
@@ -223,6 +228,7 @@ fn items<'a>(config: &'a Value, project: &str) -> Vec<Item<'a>> {
                 sub: s(m, "subProvider"),
                 group: p["continuation"]["groupKey"].as_str(),
                 barrier: Barrier::Existing,
+                local_environment,
                 name: if name.trim().is_empty() {
                     slug.into()
                 } else {
@@ -266,6 +272,7 @@ struct Search {
     focused: bool,
     visible: bool,
     reveal: bool,
+    star_press: Option<Id>,
 }
 
 #[derive(Default)]
@@ -281,9 +288,29 @@ pub(crate) struct Picker {
     control: egui::Pos2,
     #[cfg(test)]
     points: Vec<(String, String, egui::Pos2)>,
+    #[cfg(test)]
+    stars: Vec<(Id, egui::Rect)>,
 }
 
 struct Ticket(u64, KeyPair);
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct FavoriteIntent {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) favorite: bool,
+}
+
+enum Pick {
+    Model(Ticket),
+    Favorite(star::Request),
+}
+
+struct WindowInput {
+    composing: bool,
+    allow_favorites: bool,
+    step: Option<cycle::Step>,
+}
 
 use crate::chat::prompt_pending;
 
@@ -387,12 +414,18 @@ impl Picker {
         &mut self,
         ctx: &Context,
         config: &Value,
-        composing: bool,
         active: (&str, &str),
         status: display::Status,
-        step: Option<cycle::Step>,
-    ) -> Option<Ticket> {
+        input: WindowInput,
+    ) -> Option<Pick> {
+        let WindowInput {
+            composing,
+            allow_favorites,
+            step,
+        } = input;
         let search = self.search.as_mut()?;
+        #[cfg(test)]
+        self.stars.clear();
         let visit = self.visit.as_ref()?;
         let mut entries = visit.entries(config);
         let current = entries
@@ -411,6 +444,13 @@ impl Picker {
             return None;
         }
         let mut selected = None;
+        let mut favorite = None;
+        let mut stars = star::Frame {
+            previous: search.star_press.take(),
+            ..Default::default()
+        };
+        let can_star = star::allowed(config, visit, allow_favorites)
+            && current.is_some_and(|item| item.local_environment);
         let mut invalid = false;
         let popup = search.popup_id(self.epoch);
         // A provider command never accepts a model, including a mixed
@@ -525,7 +565,9 @@ impl Picker {
                 .show(ui, |ui| {
                     for (i, item) in entries.iter().enumerate() {
                         let highlighted = cursor == Some(i);
-                        let response = ui
+                        let saved = Scope::Favorites.includes(item, &favorites);
+                        let editable = can_star && enabled(item) && item.local_environment;
+                        let (response, button) = ui
                             .push_id((self.epoch, &item.key), |ui| {
                                 if !enabled(item) {
                                     ui.disable();
@@ -536,17 +578,34 @@ impl Picker {
                                     item.key.instance == active.0 && item.key.slug == active.1,
                                     highlighted,
                                     qualified || item.provider != item.label,
-                                    Scope::Favorites.includes(item, &favorites),
+                                    display::Star {
+                                        saved,
+                                        editable,
+                                        hover_only: search.scope == Scope::Favorites
+                                            && search.query.trim().is_empty(),
+                                    },
                                 )
-                                .on_disabled_hover_text(transfer::blocked_reason())
                             })
                             .inner;
+                        let response = response.on_disabled_hover_text(transfer::blocked_reason());
                         #[cfg(test)]
-                        self.points.push((
-                            item.key.instance.clone(),
-                            item.provider.clone(),
-                            response.interact_rect.center(),
-                        ));
+                        {
+                            self.points.push((
+                                item.key.instance.clone(),
+                                item.provider.clone(),
+                                response.interact_rect.union(button.interact_rect).center(),
+                            ));
+                            self.stars.push((button.id, button.interact_rect));
+                        }
+                        if stars.clicked(
+                            &button,
+                            editable && !opening && !composing && !field.changed(),
+                        ) {
+                            favorite = Some(star::Request {
+                                choice: Ticket(self.epoch, item.key.clone()),
+                                favorite: !saved,
+                            });
+                        }
                         if !enabled(item) {
                             continue;
                         }
@@ -583,10 +642,18 @@ impl Picker {
                     }
                 });
         });
-        if invalid || (!opening && modal.should_close()) || selected.is_some() {
+        search.star_press = stars.hold;
+        if invalid || (!opening && modal.should_close()) {
+            self.close();
+            return None;
+        }
+        if stars.owned || stars.previous.is_some() {
+            return favorite.map(Pick::Favorite);
+        }
+        if selected.is_some() {
             self.close();
         }
-        selected
+        selected.map(Pick::Model)
     }
 }
 
@@ -638,9 +705,17 @@ impl App {
     }
 
     pub(super) fn model_window(&mut self, ctx: &Context) {
+        let _ = self.model_window_with_favorites(ctx, false);
+    }
+
+    pub(super) fn model_window_with_favorites(
+        &mut self,
+        ctx: &Context,
+        allow_favorites: bool,
+    ) -> Option<FavoriteIntent> {
         self.observe_model_picker();
         if !self.commands.picker.open() {
-            return;
+            return None;
         }
         let composing = self.commands.ime_owner.is_some();
         let editing = ctx.wants_keyboard_input();
@@ -653,10 +728,9 @@ impl App {
                     self.shortcut_when(when, editing)
                 })
         };
-        if let Some(ticket) = self.commands.picker.window(
+        match self.commands.picker.window(
             ctx,
             &self.config,
-            composing,
             (&self.provider, &self.model),
             display::Status::read(
                 &self.config,
@@ -665,9 +739,23 @@ impl App {
                 &self.options,
                 self.settings.accounts.blocked(&self.runtime).is_some(),
             ),
-            step,
-        ) {
-            self.choose_model(ticket);
+            WindowInput {
+                composing,
+                allow_favorites,
+                step,
+            },
+        )? {
+            Pick::Model(ticket) => {
+                self.choose_model(ticket);
+                None
+            }
+            Pick::Favorite(request) => self.commands.picker.checked_favorite(
+                self.current_model_visit(),
+                &self.config,
+                &self.detail,
+                allow_favorites,
+                request,
+            ),
         }
     }
 }
