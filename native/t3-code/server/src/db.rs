@@ -476,11 +476,17 @@ impl Database {
             for field in ["title","defaultModelSelection","autoPull","projectIcon","faviconPath","defaultThreadEnvMode","scripts"]{
                 if let Some(v)=input.get(field){p[field]=v.clone();}
             }
-            for (key,at) in [("pinned","pinnedAt"),("archived","archivedAt")]{
-                if let Some(v)=input[key].as_bool(){p[at]=json!(v.then(now));}
+            // A new command may repeat a mark. Only its first transition records the time.
+            let updated_at = now();
+            for (key, at) in [("pinned", "pinnedAt"), ("archived", "archivedAt")] {
+                match input[key].as_bool() {
+                    Some(true) if p[at].is_null() => p[at] = json!(updated_at),
+                    Some(false) => p[at] = Value::Null,
+                    _ => {}
+                }
             }
             if input["title"].is_string(){p["hasCustomTitle"]=json!(true);}
-            p["updatedAt"]=json!(now());
+            p["updatedAt"] = Value::String(updated_at);
             db.execute("UPDATE projects SET data=? WHERE id=?",(p.to_string(),key))?;
             Ok(p)
         })

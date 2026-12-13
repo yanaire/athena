@@ -2,6 +2,7 @@
 // only the current authenticated tab may rehydrate after a refresh.
 // This fixture never opens a real shell, reconnects a user or sends input.
 import assert from "node:assert/strict";
+import { testTerminalNeighbors } from "./terminal-neighbors.mjs";
 import { testLastTerminalClose } from "./terminal-close.mjs";
 import { testTerminalCycle } from "./terminal-cycle.mjs";
 
@@ -126,6 +127,7 @@ export async function testTerminalTabs({ page, origin, shells, streams, config, 
 
   await testTerminalCycle({ page, shells, requests, streams, next, select, open, hide, attach, snapshot });
   await testLastTerminalClose({ page, shells, requests, streams, next, select, open, hide, attach, snapshot });
+  await testTerminalNeighbors({ page, shells, requests, streams, next, select, open, hide, attach, snapshot });
   await page.evaluate(() => sessionStorage.setItem("unrelated", "keep"));
   await button("설정").click();
   await Promise.all([page.waitForURL(origin + "/pair"), button("이 브라우저 로그아웃").click()]);

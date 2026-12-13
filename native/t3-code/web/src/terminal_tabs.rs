@@ -386,3 +386,99 @@ mod last_close_tests {
         assert!(!close.observe(&empty));
     }
 }
+
+/// The active tab can disappear in the session stream before its inventory
+/// is refreshed. Preserve the *visible* order from just before that event.
+/// The hint never authorizes an attach by itself.
+pub struct Departure {
+    manager: String,
+    order: Vec<String>,
+    index: usize,
+}
+
+impl Tabs {
+    pub fn departure(&self, active: &str) -> Option<Departure> {
+        if self.manager.trim().is_empty() {
+            return None;
+        }
+        let index = self.ids.iter().position(|id| id == active)?;
+        Some(Departure {
+            manager: self.manager.clone(),
+            order: self.ids.clone(),
+            index,
+        })
+    }
+}
+
+impl Departure {
+    pub fn stale(&self, current: &Tabs) -> bool {
+        self.manager == current.manager && current.has(&self.order[self.index])
+    }
+
+    /// v0.1.15 terminalUiStateStore closes other missing IDs first, with
+    /// newly observed IDs appended to the survivors. No split groups here.
+    pub fn successor(&self, current: &Tabs) -> Option<String> {
+        if current.manager != self.manager || self.stale(current) {
+            return None;
+        }
+        let live: std::collections::BTreeSet<_> = current.ids.iter().collect();
+        let prior: std::collections::BTreeSet<_> = self.order.iter().collect();
+        self.order[self.index + 1..]
+            .iter()
+            .find(|id| live.contains(id))
+            .or_else(|| current.ids.iter().find(|id| !prior.contains(id)))
+            .or_else(|| {
+                self.order[..self.index]
+                    .iter()
+                    .rev()
+                    .find(|id| live.contains(id))
+            })
+            .cloned()
+    }
+}
+
+#[cfg(test)]
+mod neighbor_tests {
+    use super::*;
+
+    fn tabs(ids: &[&str]) -> Tabs {
+        Tabs {
+            manager: "manager".into(),
+            ids: ids.iter().map(|id| id.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn only_selects_a_live_successor_in_the_previously_visible_order() {
+        let original = tabs(&["a", "b", "c", "d"]);
+        for (active, survivors, expected) in [
+            ("a", vec!["b", "c", "d"], Some("b")),
+            ("b", vec!["a", "c", "d"], Some("c")),
+            ("d", vec!["a", "b", "c"], Some("c")),
+            ("b", vec!["a", "d"], Some("d")),
+            ("d", vec!["a", "c", "e"], Some("e")),
+            ("c", vec!["a", "b"], Some("b")),
+            ("b", vec!["a", "b", "d"], None),
+            ("d", vec![], None),
+        ] {
+            let removed = original.departure(active).unwrap();
+            let latest = tabs(&survivors);
+            assert_eq!(removed.successor(&latest).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn stale_inventory_or_replacement_manager_cannot_revive_an_old_hint() {
+        let mut old = tabs(&["a", "b", "c"]);
+        assert!(old.departure("missing").is_none());
+        let gone = old.departure("b").unwrap();
+        old.ids.retain(|id| id != "b");
+        assert!(gone.stale(&tabs(&["a", "b", "c"])));
+        assert_eq!(gone.successor(&old).as_deref(), Some("c"));
+        old.manager = "new".into();
+        assert!(!gone.stale(&old));
+        assert_eq!(gone.successor(&old), None);
+        old.manager.clear();
+        assert!(old.departure("a").is_none());
+    }
+}

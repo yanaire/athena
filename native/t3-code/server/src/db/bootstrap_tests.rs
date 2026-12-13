@@ -332,3 +332,80 @@ fn bootstrap_model_keeps_a_fresh_install_default_but_honours_explicit_denials() 
         Some(json!({"instanceId":"codex","model":"saved"}))
     );
 }
+
+#[tokio::test]
+async fn project_pin_and_archive_times_survive_repeats_until_cleared() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let ui = open(root.path())?;
+    let key = ui.initial()["bootstrapProjectId"].clone();
+    let update = |mut patch: Value| {
+        patch["type"] = json!("project.update");
+        patch["projectId"] = key.clone();
+        patch["commandId"] = json!(id());
+        patch
+    };
+    // A previously organized project. Distinct dates avoid wall-clock assumptions.
+    let pin = "2025-01-01T00:00:00Z";
+    let archive = "2025-01-02T00:00:00Z";
+    ui.0.database.transaction(|db, _| {
+        db.execute(
+            "UPDATE projects SET data=json_set(data,'$.pinnedAt',?,'$.archivedAt',?) WHERE id=?",
+            (pin, archive, key.as_str().unwrap()),
+        )?;
+        Ok(())
+    })?;
+    let before = ui.0.database.shell(false)?;
+    let both = || update(json!({"pinned":true,"archived":true}));
+    let first = both();
+    let saved = ui.call("projects.mutate", first.clone()).await?;
+    let marked = ui.0.database.shell(false)?;
+
+    // Same command ID: return the original receipt without committing another revision.
+    assert_eq!(ui.call("projects.mutate", first.clone()).await?, saved);
+    let mut different = first.clone();
+    different["pinned"] = json!(false);
+    assert!(ui.call("projects.mutate", different).await.is_err());
+    assert_eq!(ui.0.database.shell(false)?, marked);
+    assert_eq!(saved["pinnedAt"], pin);
+    assert_eq!(saved["archivedAt"], archive);
+    // Fresh ID: apply other metadata but keep both original dates.
+    let again = update(json!({"pinned":true,"archived":true,"title":"Renamed"}));
+    let renamed = ui.call("projects.mutate", again).await?;
+    assert_eq!(renamed["title"], "Renamed");
+    assert_eq!(renamed["pinnedAt"], pin);
+    assert_eq!(renamed["archivedAt"], archive);
+    assert_eq!(
+        ui.0.database.shell(false)?["snapshotSequence"]
+            .as_i64()
+            .unwrap(),
+        marked["snapshotSequence"].as_i64().unwrap() + 1
+    );
+
+    let ui = reopen(root.path(), ui).await?;
+    assert_eq!(ui.0.database.shell(false)?["projects"][0], renamed);
+    let clear_pin = ui
+        .call("projects.mutate", update(json!({"pinned":false})))
+        .await?;
+    assert!(clear_pin["pinnedAt"].is_null());
+    assert_eq!(clear_pin["archivedAt"], archive);
+    let cleared = ui
+        .call("projects.mutate", update(json!({"archived":false})))
+        .await?;
+    assert!(cleared["archivedAt"].is_null());
+    assert!(cleared["pinnedAt"].is_null());
+    let unmarked = ui.0.database.shell(false)?;
+    // Replaying a pre-clear receipt must not re-apply its flags, even after reopening.
+    assert_eq!(ui.call("projects.mutate", first).await?, saved);
+    assert_eq!(ui.0.database.shell(false)?, unmarked);
+    let fresh = ui.call("projects.mutate", both()).await?;
+    assert_ne!(fresh["pinnedAt"], pin);
+    assert_ne!(fresh["archivedAt"], archive);
+    assert!(fresh["updatedAt"].is_string());
+    assert_eq!(fresh["pinnedAt"], fresh["updatedAt"]);
+    assert_eq!(fresh["archivedAt"], fresh["updatedAt"]);
+    let ui = reopen(root.path(), ui).await?;
+    let shell = ui.call("orchestration.subscribeShell", json!({})).await?;
+    assert_eq!(shell["snapshot"]["projects"][0], fresh);
+    assert_eq!(shell["snapshot"]["threads"], before["threads"]);
+    Ok(())
+}

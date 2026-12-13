@@ -1,5 +1,5 @@
 use super::*;
-use crate::terminal_tabs::{Cycle, LastClose, Tabs, cycle_shortcut};
+use crate::terminal_tabs::{Cycle, Departure, LastClose, Tabs, cycle_shortcut};
 use std::collections::VecDeque;
 use vt100::{Cell, Parser};
 use web_sys::HtmlElement;
@@ -23,6 +23,7 @@ pub(super) struct Terminal {
     session: Option<Subscription>,
     tabs: Tabs,
     closing: LastClose,
+    departure: Option<Departure>,
     listed: bool,
     attached: bool,
     active: String,
@@ -184,6 +185,7 @@ impl Terminal {
     fn attach(&mut self, ctx: &Context<Self>, key: String, restart: bool) {
         let p = ctx.props();
         self.closing.cancel();
+        self.departure = None;
         self.active = key.clone();
         self.focus = true;
         let (height, width) = self.parser.screen().size();
@@ -261,6 +263,7 @@ impl Component for Terminal {
             session: None,
             tabs: Tabs::default(),
             closing: LastClose::default(),
+            departure: None,
             listed: false,
             attached: false,
             active: String::new(),
@@ -283,6 +286,12 @@ impl Component for Terminal {
                 let Some(tabs) = Tabs::snapshot(&value, &p.environment, &p.thread) else {
                     return false;
                 };
+                if self.departure.as_ref().is_some_and(|d| d.stale(&tabs)) {
+                    // While awaiting a post-close inventory, don't reattach
+                    // the old ID or offer siblings that have also disappeared.
+                    self.tabs.ids.retain(|id| tabs.has(id));
+                    return true;
+                }
                 let hide = self.closing.observe(&tabs);
                 if self.closing.pending() && self.active.is_empty() && !tabs.ids.is_empty() {
                     // A stale listing after the stream's closed event must not
@@ -292,12 +301,20 @@ impl Component for Terminal {
                 let initial = !self.listed;
                 let replaced = self.listed && self.tabs.manager != tabs.manager;
                 let removed = self.tabs.has(&self.active) && !tabs.has(&self.active);
+                let mut departure = self.departure.take();
+                if removed {
+                    departure = self.tabs.departure(&self.active);
+                }
+                let next = departure.and_then(|d| d.successor(&tabs));
                 self.tabs = tabs;
                 self.listed = true;
                 if self.active.is_empty() || removed || replaced {
                     let remembered = self.remembered(p);
                     self.detach();
-                    if let Some(id) = remembered.or_else(|| self.tabs.ids.first().cloned()) {
+                    if let Some(id) = next
+                        .or(remembered)
+                        .or_else(|| self.tabs.ids.first().cloned())
+                    {
                         self.attach(ctx, id, false);
                     } else if initial {
                         // Keep the existing first-open behavior for an explicitly
@@ -345,6 +362,7 @@ impl Component for Terminal {
                 }
                 "output" => self.parser.process(s(&event, "data").as_bytes()),
                 "closed" => {
+                    self.departure = self.tabs.departure(&self.active);
                     self.tabs.ids.retain(|id| id != &self.active);
                     self.forget(p);
                     self.detach();
