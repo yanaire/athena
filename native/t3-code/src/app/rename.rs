@@ -146,25 +146,8 @@ impl Rename {
 }
 
 impl App {
-    fn rename_target(&self) -> Option<ThreadTarget<'_>> {
-        if self.archived || self.jobs.busy(Job::Handoff) || self.jobs.busy(Job::MoveThread) {
-            return None;
-        }
-        Some(ThreadTarget {
-            env: s(&self.config["environment"], "environmentId"),
-            project: &self.project,
-            thread: &self.thread,
-            generation: self.generation,
-            shell: &self.shell,
-            detail: &self.detail,
-            row: rows(&self.shell, "threads")
-                .iter()
-                .find(|r| r["id"] == self.thread)?,
-        })
-    }
-
     pub(super) fn rename_menu(&mut self, ui: &mut Ui) {
-        let target = self.rename_target().filter(|_| self.rename.is_none());
+        let target = self.command_target().filter(|_| self.rename.is_none());
         if let (_, Some(dialog)) = Rename::menu_item(ui, target.as_ref()) {
             self.rename = Some(dialog);
         }
@@ -175,7 +158,7 @@ impl App {
         if self
             .rename
             .as_ref()
-            .is_some_and(|dialog| !self.rename_target().is_some_and(|t| dialog.matches(&t)))
+            .is_some_and(|dialog| !self.command_target().is_some_and(|t| dialog.matches(&t)))
         {
             self.rename = None;
         }
@@ -183,7 +166,7 @@ impl App {
 
     pub(super) fn rename_window(&mut self, ctx: &Context) {
         if let Some(mut dialog) = self.rename.take() {
-            match dialog.show(ctx, self.rename_target().as_ref()) {
+            match dialog.show(ctx, self.command_target().as_ref()) {
                 Action::Keep => self.rename = Some(dialog),
                 Action::Close => {}
                 Action::Commit(fields) => self.command(Job::Mutate, fields),

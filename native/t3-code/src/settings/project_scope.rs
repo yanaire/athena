@@ -82,6 +82,13 @@ impl Editor {
 }
 
 impl Settings {
+    pub(crate) fn ready_checkout<'a>(&self, target: &'a ThreadTarget<'_>) -> Option<&'a Value> {
+        if !self.editor.ready(target) {
+            return None;
+        }
+        target.editable_project()
+    }
+
     pub(crate) fn replace_project_profile(&mut self, after: u64) {
         self.park_project();
         self.editor = Editor {

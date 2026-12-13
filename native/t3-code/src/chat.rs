@@ -511,7 +511,7 @@ impl App {
             || self.jobs.busy(Job::Attachment)
             || self.voice.busy()
             || self.commands.palette
-            || self.commands.models
+            || self.commands.picker.open()
             || self.settings.visible
             || self.rename.is_some()
             || self.stash_open
@@ -699,47 +699,6 @@ impl App {
                 Job::Mutate,
                 json!({"type":"thread.runtime-mode.set","runtimeMode":self.runtime}),
             );
-        }
-    }
-
-    fn models(&mut self, ui: &mut Ui) {
-        let mut selected = None;
-        let providers = rows(&self.config, "providers");
-        let label = providers
-            .iter()
-            .find(|p| p["instanceId"] == self.provider)
-            .and_then(|p| rows(p, "models").iter().find(|m| m["slug"] == self.model))
-            .map(|m| s(m, "name"))
-            .unwrap_or(&self.model);
-        egui::ComboBox::from_id_salt("model")
-            .selected_text(label)
-            .truncate()
-            .width(ui.available_width().clamp(72., 144.))
-            .show_ui(ui, |ui| {
-                for p in providers {
-                    if p["enabled"] != true {
-                        continue;
-                    }
-                    caption(ui, s(p, "displayName"));
-                    if p["installed"] != true {
-                        ui.label(RichText::new("CLI 설치 필요").color(muted()));
-                    }
-                    for m in rows(p, "models") {
-                        if ui
-                            .selectable_label(
-                                p["instanceId"] == self.provider && m["slug"] == self.model,
-                                s(m, "name"),
-                            )
-                            .clicked()
-                        {
-                            selected =
-                                Some((s(p, "instanceId").to_string(), s(m, "slug").to_string()));
-                        }
-                    }
-                }
-            });
-        if let Some((provider, model)) = selected {
-            self.change_model(provider, model);
         }
     }
 

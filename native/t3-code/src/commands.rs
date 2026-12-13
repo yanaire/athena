@@ -9,6 +9,7 @@ use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
 mod keyboard;
+mod picker;
 pub(crate) use keyboard::{composer_id, insert_suggestion, take_send, take_suggestion};
 
 const COMMANDS: &[(&str, &str)] = &[
@@ -77,7 +78,7 @@ const COMMANDS: &[(&str, &str)] = &[
 #[derive(Default)]
 pub struct Commands {
     pub palette: bool,
-    pub models: bool,
+    pub(crate) picker: picker::Picker,
     pub composer_focus: bool,
     pub recall: keyboard::Recall,
     ime_owner: Option<egui::Id>,
@@ -186,7 +187,7 @@ impl App {
                 "editableFocus" => editing,
                 "rightPanelOpen" => self.tools.panel != Panel::None,
                 "usagePageOpen" => self.settings.visible && self.settings.tab == 6,
-                "modelPickerOpen" => self.commands.models,
+                "modelPickerOpen" => self.commands.picker.open(),
                 "composerFocus" => self.commands.composer_focus,
                 "composerEmpty" => self.draft.text.is_empty(),
                 "draftThreadRoute" => rows(&self.detail, "runs").is_empty(),
@@ -210,12 +211,12 @@ impl App {
         if self.settings.visible || self.rename.is_some() {
             return;
         }
-        if self.commands.palette || self.commands.models {
+        if self.commands.palette || self.commands.picker.open() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 // Closing the picker must not also dismiss the composer hint.
                 ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                 self.commands.palette = false;
-                self.commands.models = false;
+                self.commands.picker.close();
             }
             return;
         }
@@ -301,7 +302,7 @@ impl App {
 
     pub fn show_palette(&mut self) {
         self.commands.palette = true;
-        self.commands.models = false;
+        self.commands.picker.close();
         self.commands.cursor = 0;
         self.commands.query.clear();
         self.commands.auto_focus = true;
@@ -402,7 +403,7 @@ impl App {
             "diff.toggle"=>self.toggle_panel(Panel::Diff),
             "git.actions"=>self.open_commit(),
             "composer.branch"|"composer.workspace"|"git.branches"|"composer.previousWorktree"=>self.show_branches(),
-            "modelPicker.toggle"|"composer.host"=>{self.show_palette();self.commands.palette=false;self.commands.models=true;}
+            "modelPicker.toggle"|"composer.host"=>self.open_models(),
             "composer.mode"=>{
                 self.plan= !self.plan;
                 self.command(Job::Mutate,json!({"type":"thread.interaction-mode.set","interactionMode":if self.plan{"plan"}else{"default"}}));
@@ -430,19 +431,17 @@ impl App {
     }
 
     pub fn command_windows(&mut self, ctx: &Context) {
-        if self.commands.palette || self.commands.models {
-            let models = self.commands.models;
+        if self.commands.picker.open() {
+            self.model_window(ctx);
+        }
+        if self.commands.palette {
             let mut selected = None;
             let modal = egui::Modal::new(egui::Id::new("command-palette")).show(ctx, |ui| {
                 ui.set_width(515_f32.min(ctx.content_rect().width() - 100.));
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.commands.query)
                         .desired_width(f32::INFINITY)
-                        .hint_text(if models {
-                            "제공자 · 모델 검색"
-                        } else {
-                            "명령, 대화, 프로젝트 검색"
-                        }),
+                        .hint_text("명령, 대화, 프로젝트 검색"),
                 );
                 if self.commands.auto_focus {
                     field.request_focus();
@@ -453,55 +452,33 @@ impl App {
                 }
                 let query = self.commands.query.trim().to_lowercase();
                 let mut entries: Vec<(String, String, String)> = Vec::new();
-                if models {
-                    for p in rows(&self.config, "providers")
-                        .iter()
-                        .filter(|p| p["installed"] == true && p["enabled"] != false)
+                for &(cmd, title) in COMMANDS {
+                    if !title.to_lowercase().contains(&query)
+                        && !cmd.to_lowercase().contains(&query)
                     {
-                        for model in rows(p, "models") {
-                            let title =
-                                format!("{}   /   {}", s(p, "displayName"), s(model, "name"));
-                            let slug = s(model, "slug");
-                            if title.to_lowercase().contains(&query)
-                                || slug.to_lowercase().contains(&query)
-                            {
-                                entries.push((
-                                    format!("model:{}", s(p, "instanceId")),
-                                    title,
-                                    slug.into(),
-                                ));
-                            }
-                        }
+                        continue;
                     }
-                } else {
-                    for &(cmd, title) in COMMANDS {
-                        if !title.to_lowercase().contains(&query)
-                            && !cmd.to_lowercase().contains(&query)
-                        {
-                            continue;
-                        }
-                        let shortcut = rows(&self.config, "keybindings")
-                            .iter()
-                            .rev()
-                            .find(|r| r["command"] == cmd)
-                            .map(label)
-                            .unwrap_or_default();
-                        entries.push((cmd.into(), title.into(), shortcut));
-                    }
-                    for thread in rows(&self.shell, "threads") {
-                        let project = rows(&self.shell, "projects")
-                            .iter()
-                            .find(|p| p["id"] == thread["projectId"])
-                            .map(|p| s(p, "title"))
-                            .unwrap_or_default();
-                        let title = format!("{project}   /   {}", s(thread, "title"));
-                        if title.to_lowercase().contains(&query) {
-                            entries.push((
-                                format!("open:{}", s(thread, "projectId")),
-                                title,
-                                s(thread, "id").into(),
-                            ));
-                        }
+                    let shortcut = rows(&self.config, "keybindings")
+                        .iter()
+                        .rev()
+                        .find(|r| r["command"] == cmd)
+                        .map(label)
+                        .unwrap_or_default();
+                    entries.push((cmd.into(), title.into(), shortcut));
+                }
+                for thread in rows(&self.shell, "threads") {
+                    let project = rows(&self.shell, "projects")
+                        .iter()
+                        .find(|p| p["id"] == thread["projectId"])
+                        .map(|p| s(p, "title"))
+                        .unwrap_or_default();
+                    let title = format!("{project}   /   {}", s(thread, "title"));
+                    if title.to_lowercase().contains(&query) {
+                        entries.push((
+                            format!("open:{}", s(thread, "projectId")),
+                            title,
+                            s(thread, "id").into(),
+                        ));
                     }
                 }
                 if entries.is_empty() {
@@ -522,14 +499,14 @@ impl App {
                     .max_height(370.)
                     .show(ui, |ui| {
                         for (i, (cmd, title, extra)) in entries.iter().enumerate() {
-                            let text = if extra.is_empty() || models || cmd.starts_with("open:") {
+                            let text = if extra.is_empty() || cmd.starts_with("open:") {
                                 title.clone()
                             } else {
                                 format!("{title}      {extra}")
                             };
                             let response = row(
                                 ui,
-                                if models || cmd.starts_with("open:") {
+                                if cmd.starts_with("open:") {
                                     Icon::Chat
                                 } else {
                                     Icon::Arrow
@@ -548,13 +525,10 @@ impl App {
             });
             if modal.should_close() || selected.is_some() {
                 self.commands.palette = false;
-                self.commands.models = false;
             }
             if let Some((command, extra)) = selected {
                 if let Some(id) = command.strip_prefix("open:") {
                     self.switch(id.to_owned(), extra);
-                } else if let Some(provider) = command.strip_prefix("model:") {
-                    self.change_model(provider.into(), extra);
                 } else {
                     self.perform(ctx, &command);
                 }

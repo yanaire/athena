@@ -242,6 +242,23 @@ impl App {
         }
     }
 
+    pub(crate) fn command_target(&self) -> Option<ThreadTarget<'_>> {
+        if self.archived || self.jobs.busy(Job::Handoff) || self.jobs.busy(Job::MoveThread) {
+            return None;
+        }
+        Some(ThreadTarget {
+            env: s(&self.config["environment"], "environmentId"),
+            project: &self.project,
+            thread: &self.thread,
+            generation: self.generation,
+            shell: &self.shell,
+            detail: &self.detail,
+            row: rows(&self.shell, "threads")
+                .iter()
+                .find(|r| r["id"] == self.thread)?,
+        })
+    }
+
     pub fn load(&mut self, job: Job, method: &'static str, input: Value) {
         self.jobs.submit(job, self.generation, method, input);
     }
@@ -324,6 +341,7 @@ impl App {
         self.draft = self.drafts.remove(&thread).unwrap_or_default();
         self.settings.park_project();
         self.generation += 1;
+        self.commands.picker.reset();
         self.inbox.switched();
         self.project = project;
         self.thread = thread;
@@ -740,6 +758,7 @@ impl App {
         if matches!(job, Job::Shell | Job::Thread | Job::Config) {
             self.discard_stale_rename();
             self.observe_project_scope(job, reply.serial);
+            self.observe_model_picker();
         }
     }
 

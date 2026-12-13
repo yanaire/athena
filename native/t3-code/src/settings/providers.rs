@@ -522,7 +522,7 @@ impl App {
             config: &self.config,
             generation: self.generation,
             clock,
-            ready: self.jobs.can_check_codex(clock),
+            ready: self.jobs.provider_catalog_ready(clock),
         };
         self.settings
             .codex_check
@@ -571,7 +571,7 @@ impl App {
             });
         }
         if let Some(input) = request {
-            if self.jobs.can_check_codex(clock) {
+            if self.jobs.provider_catalog_ready(clock) {
                 self.load(Job::CheckCodex(clock), "server.refreshProviders", input);
             } else {
                 self.settings.codex_check.clear();

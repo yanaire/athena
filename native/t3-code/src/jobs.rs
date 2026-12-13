@@ -275,7 +275,7 @@ impl Jobs {
         (*self.configuration.borrow(), *self.access.borrow())
     }
 
-    pub(crate) fn can_check_codex(&self, clock: (i64, u64)) -> bool {
+    pub(crate) fn provider_catalog_ready(&self, clock: (i64, u64)) -> bool {
         self.config_revision == Some(clock.0)
             && self.provider_clock() == clock
             && matches!(self.configuration.has_changed(), Ok(false))
