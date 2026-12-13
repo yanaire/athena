@@ -29,6 +29,7 @@ impl Status {
         options: &Value,
         thread: &Value,
         blocked: bool,
+        observed: Option<&Value>,
     ) -> Self {
         let mut status = Self::read(config, active.0, runtime, options, blocked);
         // The editable map can be empty while the wire selection is still
@@ -41,7 +42,7 @@ impl Status {
             _ => false,
         };
         if status.effort.is_none()
-            || !saved_empty
+            || !(saved_empty || saved["options"].is_array())
             || !options.as_object().is_some_and(|map| map.is_empty())
             || thread["providerInstanceId"] != active.0
             || saved["instanceId"] != active.0
@@ -60,10 +61,19 @@ impl Status {
             let mut matching = rows(entry, "models")
                 .iter()
                 .filter(|m| m["slug"] == active.1);
-            if matching.next().and_then(|m| m.get("capabilities")) == Some(&Value::Null)
+            if let Some(model) = matching.next()
                 && matching.next().is_none()
+                && model.get("capabilities") == Some(&Value::Null)
             {
-                status.effort = Some(tr("No effort levels", "추론 수준 없음"));
+                if saved_empty {
+                    status.effort = Some(tr("No effort levels", "추론 수준 없음"));
+                } else if status.mode.is_some()
+                    && thread.get("runtimeMode").is_none_or(|mode| mode == runtime)
+                    && let Some(shell) = observed
+                    && let Some(label) = saved_effort(config, thread, shell, entry, model)
+                {
+                    status.effort = Some(label);
+                }
             }
         }
         status
@@ -112,6 +122,66 @@ impl Status {
         };
         Self { mode, effort }
     }
+}
+
+// A legacy option array is not the editable map. Only describe the value
+// recorded on this thread; never turn it into a supported or applied option.
+fn saved_effort(
+    config: &Value,
+    thread: &Value,
+    shell: &Value,
+    provider: &Value,
+    model: &Value,
+) -> Option<&'static str> {
+    let env = s(&config["environment"], "environmentId");
+    let saved = &thread["modelSelection"];
+    if env.trim().is_empty()
+        || s(thread, "id").trim().is_empty()
+        || s(thread, "projectId").trim().is_empty()
+        || [
+            "id",
+            "projectId",
+            "providerInstanceId",
+            "modelSelection",
+            "updatedAt",
+            "runtimeMode",
+        ]
+        .iter()
+        .any(|k| shell[*k] != thread[*k])
+        || [thread, shell, saved, model]
+            .iter()
+            .any(|v| v.get("environmentId").is_some_and(|id| id != env))
+        || !eligible(config, provider, s(thread, "projectId"))
+    {
+        return None;
+    }
+    let mut ids = HashSet::new();
+    let mut effort = None;
+    for row in saved["options"].as_array()? {
+        let id = row["id"].as_str()?;
+        if id.is_empty() || id.trim() != id || !ids.insert(id) {
+            return None;
+        }
+        match id {
+            "reasoningEffort" => effort = Some(row["value"].as_str()?),
+            "effort" | "reasoning" | "variant" | "reasoning_effort" | "thinking_level"
+            | "thought_level" | "thinking" => return None,
+            _ if row["value"].is_boolean()
+                || row["value"].as_str().is_some_and(|v| !v.trim().is_empty()) => {}
+            _ => return None,
+        }
+    }
+    let driver = s(provider, "driver");
+    Some(match effort? {
+        "low" => tr("Saved: Low", "저장값: 낮음"),
+        "medium" => tr("Saved: Medium", "저장값: 보통"),
+        "high" => tr("Saved: High", "저장값: 높음"),
+        "xhigh" => tr("Saved: Extra high", "저장값: 더 높음"),
+        "minimal" if driver == "pi" => tr("Saved: Minimal", "저장값: 최소"),
+        "max" if driver == "claudeAgent" => tr("Saved: Max", "저장값: 최대"),
+        "off" if driver == "pi" => tr("Saved: Off", "저장값: 끔"),
+        _ => return None,
+    })
 }
 
 pub(super) fn bounds(view: Rect, anchor: Option<Rect>) -> Rect {

@@ -1,9 +1,11 @@
-//! Keyboard-only navigation. The palette and send-and-advance keep their
+//! Shared sidebar order and keyboard navigation. The palette and send-and-advance keep their
 //! existing routes. Never treat archived or outstanding search results as a
 //! live thread list.
 use super::{App, Context, Inbox, Job, Value, clock, rows, s};
 use crate::{app::ThreadTarget, panels::Panel};
 use egui::{Event, Id};
+use std::{cmp::Reverse, collections::HashMap};
+use t3_server::awareness;
 
 pub(crate) fn handles(command: &str) -> bool {
     matches!(command, "thread.next" | "thread.previous") || command.starts_with("thread.jump.")
@@ -42,6 +44,74 @@ impl Frame {
     }
 }
 
+// Pins belong above the project groups, even when their own project is
+// collapsed. Do not promote an orphan, a duplicate or an inactive checkout.
+fn take_pins<'a>(
+    visible: &mut Vec<&'a Value>,
+    shell: &Value,
+    env: &str,
+    now: i64,
+) -> Vec<&'a Value> {
+    let mut counts = HashMap::new();
+    for t in visible.iter().filter(|t| t["pinnedAt"].is_string()) {
+        counts.insert(s(t, "id"), 0usize);
+    }
+    if counts.is_empty() {
+        return Vec::new();
+    }
+    for t in rows(shell, "threads") {
+        if let Some(count) = counts.get_mut(s(t, "id")) {
+            *count += 1;
+        }
+    }
+    let mut pins = Vec::new();
+    visible.retain(|&t| {
+        let thread = s(t, "id");
+        let project = s(t, "projectId");
+        let pin = !s(t, "pinnedAt").trim().is_empty()
+            && !thread.trim().is_empty()
+            && thread == thread.trim()
+            && project == project.trim()
+            && counts.get(thread) == Some(&1)
+            && !awareness::snoozed(t, now)
+            && !awareness::settled(t)
+            && t.get("environmentId").is_none_or(|id| id == env)
+            && ThreadTarget {
+                env,
+                project,
+                thread,
+                generation: 0,
+                shell,
+                detail: &Value::Null,
+                row: t,
+            }
+            .resolve_project()
+            .is_some();
+        if pin {
+            pins.push(t);
+        }
+        !pin
+    });
+    // client-runtime/threadSort.ts: explicit keys first. A normal native
+    // Pin has no key, so use the creation time, not shell arrival order.
+    pins.sort_by_cached_key(|&t| {
+        let key = t["pinOrderKey"].as_str();
+        let created = if key.is_none() {
+            awareness::time(t, "createdAt").unwrap_or(0)
+        } else {
+            0
+        };
+        (
+            key.is_none(),
+            key,
+            Reverse(created),
+            s(t, "id"),
+            s(t, "environmentId"),
+        )
+    });
+    pins
+}
+
 impl Inbox {
     pub(crate) fn sidebar_rows<'a>(
         &self,
@@ -49,39 +119,47 @@ impl Inbox {
         archived: bool,
         query: &str,
         now: i64,
-    ) -> Vec<&'a Value> {
+        shell: &Value,
+        env: &str,
+    ) -> (Vec<&'a Value>, usize) {
         let mut visible = threads
             .iter()
             .filter(|t| self.visible(t, archived, query, now))
             .collect::<Vec<_>>();
+        let mut pin_count = 0;
         if archived {
             Self::sort_archive(&mut visible);
         } else if query.is_empty() {
+            let pins = take_pins(&mut visible, shell, env, now);
             self.sort(&mut visible, now);
+            pin_count = pins.len();
+            visible.splice(..0, pins);
         }
-        visible
+        (visible, pin_count)
     }
 
-    fn keyboard_rows<'a>(&self, shell: &'a Value, grouped: bool, now: i64) -> Vec<&'a Value> {
-        let visible = self.sidebar_rows(rows(shell, "threads"), false, "", now);
+    fn keyboard_rows<'a>(
+        &self,
+        shell: &'a Value,
+        env: &str,
+        grouped: bool,
+        now: i64,
+        preview: Option<super::folder::Preview>,
+    ) -> Vec<&'a Value> {
+        let (visible, pin_count) =
+            self.sidebar_rows(rows(shell, "threads"), false, "", now, shell, env);
         if !grouped {
             return visible;
         }
-        rows(shell, "projects")
+        let (pins, local) = visible.split_at(pin_count);
+        let grouped = rows(shell, "projects")
             .iter()
-            .map(|p| s(p, "id"))
-            .filter(|id| !self.collapsed.contains(*id))
-            .flat_map(|id| {
-                visible
-                    .iter()
-                    .copied()
-                    .filter(move |t| t["projectId"] == id)
-            })
-            .collect()
+            .flat_map(|project| self.folder(project, local, preview, false).shown);
+        pins.iter().copied().chain(grouped).collect()
     }
 }
 
-fn leaving(row: &Value) -> bool {
+pub(super) fn leaving(row: &Value) -> bool {
     !row["guestShare"].is_null()
         || matches!(
             s(&row["handoff"], "state"),
@@ -217,9 +295,14 @@ impl App {
     }
 
     fn thread_destination(&self, command: &str, previous: Id) -> Option<(String, String)> {
-        let list = self
-            .inbox
-            .keyboard_rows(&self.shell, self.settings.prefs.grouped, clock());
+        let now = clock();
+        let list = self.inbox.keyboard_rows(
+            &self.shell,
+            s(&self.config["environment"], "environmentId"),
+            self.settings.prefs.grouped,
+            now,
+            self.folder_preview(now),
+        );
         if !self.hidden && list.iter().copied().fold(Id::NULL, append) != previous {
             return None;
         }
@@ -302,7 +385,7 @@ mod tests {
 
     #[test]
     fn grouped_pins_and_collapsed_projects_match_the_native_list() {
-        let shell = json!({"projects":[{"id":"z"},{"id":"a"}],"threads":[
+        let shell = json!({"projects":[{"id":"z","workspaceRoot":"/z"},{"id":"a","workspaceRoot":"/a"}],"threads":[
             {"projectId":"z","id":"child","lineage":{"relationshipToParent":"subagent"}},
             {"projectId":"z","id":"old","archivedAt":"old"},
             {"projectId":"z","id":"normal","tags":["blue"]},
@@ -312,17 +395,49 @@ mod tests {
         let mut inbox = Inbox::default();
         let ids = |inbox: &Inbox, grouped| {
             inbox
-                .keyboard_rows(&shell, grouped, 0)
+                .keyboard_rows(&shell, "local", grouped, 0, None)
                 .into_iter()
                 .map(|row| s(row, "id"))
                 .collect::<Vec<_>>()
         };
         assert_eq!(ids(&inbox, false), ["first", "second", "normal"]);
-        assert_eq!(ids(&inbox, true), ["second", "normal", "first"]);
+        assert_eq!(ids(&inbox, true), ["first", "second", "normal"]);
         inbox.collapsed.insert("z".into());
-        assert_eq!(ids(&inbox, true), ["first"]);
+        assert_eq!(ids(&inbox, true), ["first", "second"]);
         inbox.filter = "blue".into();
         assert_eq!(ids(&inbox, false), ["first", "normal"]);
         assert_eq!(ids(&inbox, true), ["first"]);
+    }
+
+    #[test]
+    fn pin_keys_and_keyless_times_are_stable_across_refreshes() {
+        let mut shell = json!({"projects":[{"id":"p","workspaceRoot":"/p"}],"threads":[
+            {"projectId":"p","id":"old","pinnedAt":"yes","createdAt":"2020-01-01T00:00:00Z"},
+            {"projectId":"p","id":"z","pinnedAt":"yes","pinOrderKey":"g"},
+            {"projectId":"p","id":"a","pinnedAt":"yes","pinOrderKey":"g"},
+            {"projectId":"p","id":"new","pinnedAt":"yes","pinOrderKey":null,"createdAt":"2020-01-01T08:00:00+07:00"},
+            {"projectId":"p","id":"last","pinnedAt":"yes","pinOrderKey":"t"},
+            {"projectId":"p","id":"asleep","pinnedAt":"yes","snoozedUntil":"2030-01-01T00:00:00Z"},
+            {"projectId":"p","id":"done","pinnedAt":"yes","settledOverride":"settled"},
+            {"projectId":"p","id":"foreign","pinnedAt":"yes","environmentId":"other"},
+            {"projectId":"missing","id":"orphan","pinnedAt":"yes"}
+        ]});
+        let mut inbox = Inbox::default();
+        inbox.collapsed.insert("p".into());
+        for _ in 0..2 {
+            let ids = inbox
+                .keyboard_rows(&shell, "local", true, 0, None)
+                .into_iter()
+                .map(|t| s(t, "id"))
+                .collect::<Vec<_>>();
+            assert_eq!(ids, ["a", "z", "last", "new", "old"]);
+            shell["threads"].as_array_mut().unwrap().reverse();
+        }
+        shell["projects"][0]["archivedAt"] = json!("closed");
+        assert!(
+            inbox
+                .keyboard_rows(&shell, "local", true, 0, None)
+                .is_empty()
+        );
     }
 }

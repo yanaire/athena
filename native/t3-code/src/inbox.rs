@@ -18,6 +18,7 @@ use t3_server::awareness::{self, Phase};
 mod activity;
 mod card;
 pub(crate) mod chrome;
+mod folder;
 mod menu;
 pub(crate) mod navigation;
 mod search;
@@ -55,6 +56,8 @@ pub struct Inbox {
     archive_query: String,
     archive_field: Option<egui::Id>,
     pub collapsed: HashSet<String>,
+    // Per-window disclosure only, not a saved preference.
+    show_all: HashSet<egui::Id>,
     tags: Option<(String, String)>,
     history: HashMap<String, String>,
     initialized: bool,

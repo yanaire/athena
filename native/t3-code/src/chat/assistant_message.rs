@@ -2,6 +2,8 @@
 //! mounted on every pass: revealing them must not move text or steal focus.
 use super::*;
 
+mod clock;
+
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Actions {
     pub file: Option<String>,
@@ -41,6 +43,7 @@ pub(super) fn show(
     ui: &mut Ui,
     item: &Value,
     items: &[Value],
+    copy: Option<egui::Id>,
     reading: Option<bool>,
     side_allowed: bool,
     provider: impl FnOnce(&mut Ui),
@@ -81,8 +84,17 @@ pub(super) fn show(
                 if streaming {
                     ui.spinner();
                 }
-                if ui.small_button(crate::locale::tr("Copy", "복사")).clicked() && visible {
-                    ui.ctx().copy_text(original.into());
+                // The timeline supplies an ID for the eligible message revision.
+                // Selection, reading, and code-block copy remain independent.
+                if let Some(id) = copy.filter(|_| finished && !original.trim().is_empty()) {
+                    let (_, rect) = ui.allocate_space(vec2(24., 24.));
+                    if copy_button::clicked(ui, rect, id, visible) && copy_button::single_action(ui)
+                    {
+                        ui.ctx().copy_text(original.into());
+                    }
+                } else {
+                    // Keep the following controls' automatic IDs in their own slots.
+                    ui.skip_ahead_auto_ids(1);
                 }
                 if let Some(on) = reading.filter(|_| !streaming) {
                     actions.listen = button(ui, if on { Icon::Stop } else { Icon::Listen }, "", on)
@@ -119,6 +131,14 @@ pub(super) fn show(
                     ui.data_mut(|d| d.insert_temp(menu_id, open));
                 }
                 provider(ui);
+                // The timeline has already checked which reply owns its metadata.
+                if visible
+                    && finished
+                    && !original.trim().is_empty()
+                    && let Some(id) = copy
+                {
+                    clock::show(ui, item, id);
+                }
             });
         });
     actions

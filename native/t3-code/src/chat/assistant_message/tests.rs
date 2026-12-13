@@ -32,6 +32,7 @@ struct Scene {
     text: Vec<(String, Rect)>,
     actions: Actions,
     copied: Vec<String>,
+    copy: Option<Rect>,
     opacity: f32,
 }
 impl Scene {
@@ -46,6 +47,17 @@ fn frame(
     ctx: &Context,
     msg: &Value,
     width: f32,
+    reading: Option<bool>,
+    events: Vec<Event>,
+) -> Scene {
+    let id = egui::Id::new(("reply-copy", s(msg, "id"), s(msg, "runId"), s(msg, "text")));
+    draw(ctx, msg, width, Some(id), reading, events)
+}
+fn draw(
+    ctx: &Context,
+    msg: &Value,
+    width: f32,
+    copy: Option<egui::Id>,
     reading: Option<bool>,
     events: Vec<Event>,
 ) -> Scene {
@@ -65,7 +77,7 @@ fn frame(
                     ui.set_width(ui.available_width());
                     row = ui
                         .push_id(s(msg, "id"), |ui| {
-                            actions = show(ui, msg, &[], reading, true, |ui| {
+                            actions = show(ui, msg, &[], copy, reading, true, |ui| {
                                 opacity = ui.painter().opacity();
                                 ui.label("Codex");
                             });
@@ -103,6 +115,7 @@ fn frame(
         text,
         actions,
         copied,
+        copy: copy.and_then(|id| ctx.read_response(id)).map(|r| r.rect),
         opacity,
     }
 }
@@ -129,7 +142,7 @@ fn hover_and_copy_do_not_move_the_answer_or_trigger_an_action() {
     assert_eq!(hit.row, idle.row);
     assert_eq!(hit.find(ANSWER), answer);
     assert_eq!(hit.opacity, 1.);
-    let copy = hit.find("복사");
+    let copy = hit.copy.unwrap();
     assert!(copy.top() > answer.bottom());
     let center = copy.center();
     let down = draw(vec![Event::PointerMoved(center), button_at(center, true)]);
@@ -250,7 +263,7 @@ fn streaming_and_voice_rows_keep_their_controls_and_never_auto_submit() {
         let idle = draw(vec![]);
         let hover = draw(vec![Event::PointerMoved(idle.find(ANSWER).center())]);
         let center = egui::pos2(
-            (hover.find("복사").right() + hover.find("⋯").left()) * 0.5,
+            (hover.copy.unwrap().right() + hover.find("⋯").left()) * 0.5,
             hover.find("⋯").center().y,
         );
         assert_eq!(
@@ -294,3 +307,6 @@ fn markdown_actions_follow_the_language_but_copy_only_the_code() {
         assert_eq!(up.copied, ["코드 복사 · 한글\n"]);
     }
 }
+
+mod copy;
+mod time;

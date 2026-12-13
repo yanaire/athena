@@ -13,8 +13,10 @@ mod answers;
 mod assistant_message;
 mod attachments;
 mod composer_layout;
+mod copy_button;
 mod landing;
 mod pages;
+mod reply_copy;
 pub(crate) use pages::Pages;
 mod feedback;
 mod guest;
@@ -33,6 +35,7 @@ mod models;
 mod queue;
 pub use queue::Queue;
 mod timeline;
+mod timeline_end;
 mod user_message;
 
 // The fork uses the same localized permission names in the composer,
@@ -318,17 +321,42 @@ impl App {
         let mut refuse_move = None;
         let mut stop_agent = None;
         let mut speak = None;
-        egui::ScrollArea::vertical().id_salt(("chat",&self.thread)).stick_to_bottom(true)
+        // When the matched prompt opens, center its new bounds before
+        // bottom-follow can overwrite that one explicit find navigation.
+        let reveal_prompt = self.commands.scroll_to.as_deref().is_some_and(|id| {
+            rows(&self.detail, "turnItems").iter().any(|item| {
+                item["id"] == id && item["type"] == "user_message" && user_message::plain(item)
+            })
+        });
+        let copy_targets = reply_copy::targets(
+            &self.detail,
+            s(&self.config["environment"], "environmentId"),
+            &self.thread,
+            self.generation,
+        );
+        let covered = self.commands.find
+            || self.commands.scroll_to.is_some()
+            || self.composer_covered()
+            || self.commands.palette
+            || self.commands.picker.open()
+            || self.outputs_sheet_layout(ui.ctx());
+        let scroll = egui::ScrollArea::vertical().id_salt(("chat",&self.thread)).stick_to_bottom(!reveal_prompt).animated(!reveal_prompt)
             .auto_shrink([false,false]).show(ui,|ui|{
                 ui.set_width(ui.available_width());
                 ui.add_space(24.);
                 self.inherited_history(ui);
-                for item in rows(&self.detail,"turnItems"){
+                for (item,copy) in rows(&self.detail,"turnItems").iter().zip(copy_targets){
                     let kind=s(item,"type");
                     if kind=="user_message"&&item["inputIntent"]=="queued_turn"&&rows(&self.detail,"runs").iter().any(|r|r["id"]==item["runId"]&&r["completedAt"].is_null()){continue;}
                     let rendered=ui.push_id(s(item,"id"),|ui|match kind{
                         "user_message" if user_message::plain(item)=>{
-                            if user_message::bubble(ui,item,can_rewind,self.generation){
+                            let visit=user_message::Visit{
+                                environment:s(&self.config["environment"],"environmentId"),
+                                thread:&self.thread,
+                                generation:self.generation,
+                                reveal:self.commands.scroll_to.as_deref()==Some(s(item,"id")),
+                            };
+                            if user_message::bubble(ui,item,can_rewind,visit){
                                 rewind=Some(item.clone());
                             }
                             ui.add_space(10.);
@@ -361,7 +389,7 @@ impl App {
                             let reading=(self.settings.prefs.voice.speaker!="off"&&item["streaming"]!=true)
                                 .then(||self.reading(s(item,"id")));
                             let reply=assistant_message::show(
-                                ui,item,rows(&self.detail,"turnItems"),reading,
+                                ui,item,rows(&self.detail,"turnItems"),copy,reading,
                                 self.detail["thread"]["lineage"]["sideChat"]!=true,
                                 |ui|self.provider_label(ui,item),
                             );
@@ -491,6 +519,17 @@ impl App {
                 }
                 ui.add_space(8.);
             });
+        timeline_end::show(
+            ui,
+            &scroll,
+            egui::Id::new((
+                self.generation,
+                &self.project,
+                s(&self.config["environment"], "environmentId"),
+            )),
+            composer_id(&self.thread),
+            covered,
+        );
         if let Some(text) = pages.compose.take() {
             if !self.draft.text.is_empty() {
                 self.draft.text.push_str("\n\n");

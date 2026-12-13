@@ -754,18 +754,41 @@ impl App {
                 })
         };
         let jump_labels = jumps::labels(&self.config, |when| self.shortcut_when(when, editing));
+        // An in-flight mutation is not evidence of a saved option. The picker
+        // already requires a live visit and an available, unambiguous model.
+        let observed = if self.detail["thread"]["modelSelection"]["options"].is_array()
+            && !self.pending_sync
+            && !self.permission_pending()
+            && self.sending.is_none()
+            && ![
+                Job::Mutate,
+                Job::Thread,
+                Job::Shell,
+                Job::Create,
+                Job::Send,
+                Job::ModeLimits,
+            ]
+            .into_iter()
+            .any(|job| self.jobs.busy(job))
+        {
+            self.command_target().map(|target| target.row)
+        } else {
+            None
+        };
+        let status = display::Status::for_current(
+            &self.config,
+            (&self.provider, &self.model),
+            &self.runtime,
+            &self.options,
+            &self.detail["thread"],
+            self.settings.accounts.blocked(&self.runtime).is_some(),
+            observed,
+        );
         match self.commands.picker.window(
             ctx,
             &self.config,
             (&self.provider, &self.model),
-            display::Status::for_current(
-                &self.config,
-                (&self.provider, &self.model),
-                &self.runtime,
-                &self.options,
-                &self.detail["thread"],
-                self.settings.accounts.blocked(&self.runtime).is_some(),
-            ),
+            status,
             WindowInput {
                 composing,
                 allow_favorites,

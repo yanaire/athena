@@ -886,9 +886,14 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let now = chrono::Utc::now().timestamp_millis();
-                let visible = self
-                    .inbox
-                    .sidebar_rows(&threads, self.archived, &query, now);
+                let (visible, pin_count) = self.inbox.sidebar_rows(
+                    &threads,
+                    self.archived,
+                    &query,
+                    now,
+                    &self.shell,
+                    s(&self.config["environment"], "environmentId"),
+                );
                 self.search_results(&controls.search, &visible, key);
                 if visible.is_empty() {
                     caption(
@@ -903,33 +908,50 @@ impl App {
                     && !self.settings.prefs.compact
                     && !self.inbox.collapsed.contains(s(&projects[0], "id"))
                     && visible.iter().all(|t| t["projectId"] == projects[0]["id"]);
-                if !self.settings.prefs.grouped || single {
+                if !self.settings.prefs.grouped {
                     for t in visible {
                         self.inbox_row(ui, t);
                     }
                     return;
                 }
+                let preview = self.folder_preview(now);
+                let (pins, local) = visible.split_at(pin_count);
+                for t in pins {
+                    self.inbox_row(ui, t);
+                }
                 for project in &projects {
                     let pid = s(project, "id");
-                    let group = visible
+                    let folder = self.inbox.folder(project, local, preview, searching);
+                    if single {
+                        self.show_folder(ui, folder);
+                        return;
+                    }
+                    // A project containing only pins is not empty: clicking
+                    // its name must still open a thread, never create one.
+                    let first = pins
                         .iter()
                         .copied()
-                        .filter(|r| r["projectId"] == pid)
-                        .collect::<Vec<_>>();
-                    if group.is_empty() && (searching || self.archived || self.inbox.filtered()) {
+                        .find(|t| t["projectId"] == pid)
+                        .or(folder.first);
+                    if first.is_none() && (searching || self.archived || self.inbox.filtered()) {
                         continue;
                     }
-                    let mut expanded = true;
                     ui.horizontal(|ui| {
                         let name = chrome::paint::project_name(project);
-                        let r = control_project(ui, name, pid == self.project);
-                        let collapse = !searching && self.inbox.collapsed.contains(pid);
-                        expanded = !collapse;
+                        let collapse = folder.collapsed;
+                        // A pin arriving during a press can shift a different
+                        // folder into this slot, or change the title's target.
+                        let target = first.map(|t| s(t, "id"));
+                        let r = ui
+                            .push_id(("sidebar-project-title", pid, collapse, target), |ui| {
+                                control_project(ui, name, pid == self.project)
+                            })
+                            .inner;
                         if collapse {
                             ui.painter().text(
                                 r.rect.right_center(),
                                 egui::Align2::RIGHT_CENTER,
-                                group.len().to_string(),
+                                folder.hidden.to_string(),
                                 egui::FontId::proportional(11.),
                                 muted(),
                             );
@@ -955,7 +977,7 @@ impl App {
                             ))
                             .clicked()
                         {
-                            if let Some(first) = group.first() {
+                            if let Some(first) = first {
                                 self.switch(pid.into(), s(first, "id").into());
                             } else {
                                 self.create(pid.into());
@@ -984,11 +1006,7 @@ impl App {
                             self.create(pid.into());
                         }
                     });
-                    if expanded {
-                        for t in group {
-                            self.inbox_row(ui, t);
-                        }
-                    }
+                    self.show_folder(ui, folder);
                     ui.add_space(12.);
                 }
             });

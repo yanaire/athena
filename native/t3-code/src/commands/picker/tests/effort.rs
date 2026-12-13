@@ -27,6 +27,7 @@ fn status(d: &Driver, options: &Value) -> display::Status {
         options,
         &d.detail["thread"],
         false,
+        d.shell["threads"].get(0),
     )
 }
 
@@ -226,4 +227,134 @@ fn effort_requires_the_same_visible_model_trigger_in_the_request_pass() {
     draw(&mut d, true, true, false, true);
     assert!(d.commands.picker.search.as_ref().unwrap().anchor.is_some());
     assert!(d.sent.is_empty() && d.starred.is_empty());
+}
+
+#[test]
+fn saved_array_is_a_note_only_for_the_confirmed_active_model() {
+    use crate::locale::{Language, activate};
+    for lang in [Language::English, Language::Korean] {
+        activate(lang);
+        let mut d = fixture();
+        d.detail["thread"]["modelSelection"]["options"] = json!([
+            {"id":"fastMode","value":false},
+            {"id":"reasoningEffort","value":"high"}
+        ]);
+        d.shell["threads"][0] = d.detail["thread"].clone();
+        let before = (d.config.clone(), d.detail.clone(), d.shell.clone());
+        d.status = status(&d, &json!({}));
+        let note = tr("Saved: High", "저장값: 높음");
+        assert_eq!(d.status.effort, Some(note));
+        d.trigger();
+        let point = d.drawn.iter().find(|(label, _)| label == note).unwrap().1;
+        d.click(point);
+        d.query("5.5");
+        assert!(d.drawn.iter().any(|(label, _)| label == note));
+        d.press(Key::Escape);
+        assert!(d.sent.is_empty() && d.starred.is_empty());
+        assert_eq!((d.config, d.detail, d.shell), before);
+    }
+}
+
+#[test]
+fn ambiguous_or_stale_options_do_not_receive_a_saved_label() {
+    let mut d = fixture();
+    let raw = json!([{"id":"reasoningEffort","value":"high"}]);
+    let before = (d.config.clone(), d.detail.clone());
+    d.detail["thread"]["modelSelection"]["options"] = raw.clone();
+    d.shell["threads"][0] = d.detail["thread"].clone();
+    assert_eq!(
+        status(&d, &json!({})).effort,
+        Some(tr("Saved: High", "저장값: 높음"))
+    );
+    for case in [
+        "duplicate",
+        "conflict",
+        "missing",
+        "unknown",
+        "driver",
+        "account",
+        "model",
+        "legacy",
+        "other-env",
+        "other-row",
+        "stale",
+        "disabled",
+        "pending",
+        "blocked",
+        "policy",
+        "changed-mode",
+        "duplicate-instance",
+        "thread-env",
+        "model-env",
+        "not-array",
+        "unknown-object",
+    ] {
+        (d.config, d.detail) = before.clone();
+        let thread = &mut d.detail["thread"];
+        let saved = &mut thread["modelSelection"];
+        saved["options"] = raw.clone();
+        let provider = &mut d.config["providers"][0];
+        match case {
+            "duplicate" => saved["options"]
+                .as_array_mut()
+                .unwrap()
+                .push(raw[0].clone()),
+            "conflict" => saved["options"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"effort","value":"low"})),
+            "missing" => saved["options"][0]["value"] = Value::Null,
+            "unknown" => saved["options"][0]["value"] = json!("not-a-level"),
+            "driver" => saved["options"][0]["value"] = json!("max"),
+            "account" => saved["instanceId"] = json!("other"),
+            "model" => saved["model"] = json!("second"),
+            "legacy" => saved["provider"] = json!("other"),
+            "other-env" => provider["environmentId"] = json!("foreign"),
+            "other-row" => provider["models"][1]["slug"] = json!("first"),
+            "disabled" => provider["enabled"] = json!(false),
+            "changed-mode" => thread["runtimeMode"] = json!("full-access"),
+            "duplicate-instance" => d.config["providers"][1]["instanceId"] = json!("codex"),
+            "thread-env" => thread["environmentId"] = json!("other"),
+            "model-env" => provider["models"][0]["environmentId"] = json!("other"),
+            "not-array" => saved["options"] = json!({"reasoningEffort":"high"}),
+            "unknown-object" => saved["options"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"other","value":{"key":true}})),
+            "policy" => {
+                d.config["managedPolicy"] = json!({"organization":"demo","lockedSettings":[],"limits":{"providers":{"allowedDrivers":[]}}})
+            }
+            _ => {}
+        }
+        let mut shell = thread.clone();
+        if case == "stale" {
+            shell["modelSelection"]["options"][0]["value"] = json!("low");
+        }
+        let out = display::Status::for_current(
+            &d.config,
+            ("codex", "first"),
+            "approval-required",
+            &json!({}),
+            thread,
+            case == "blocked",
+            (case != "pending").then_some(&shell),
+        );
+        assert_eq!(
+            out.effort,
+            display::Status::read(
+                &d.config,
+                "codex",
+                "approval-required",
+                &json!({}),
+                case == "blocked"
+            )
+            .effort,
+            "{case}"
+        );
+        assert_eq!(
+            status(&d, &json!({"reasoningEffort":"low"})).effort,
+            (case != "duplicate-instance").then(|| tr("Low", "낮음")),
+            "{case}"
+        );
+    }
 }

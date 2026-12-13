@@ -3,6 +3,15 @@
 use super::*;
 
 mod copy;
+mod fold;
+
+#[derive(Clone, Copy)]
+pub(super) struct Visit<'a> {
+    pub environment: &'a str,
+    pub thread: &'a str,
+    pub generation: u64,
+    pub reveal: bool,
+}
 
 pub(super) fn plain(item: &Value) -> bool {
     item["createdBy"] == "user"
@@ -21,7 +30,7 @@ fn hangul_prose(text: &str) -> bool {
         .all(|ch| matches!(ch, '가'..='힣' | ' ' | '\n' | '.' | ',' | '!' | '?'))
 }
 
-pub(super) fn bubble(ui: &mut Ui, item: &Value, editable: bool, generation: u64) -> bool {
+pub(super) fn bubble(ui: &mut Ui, item: &Value, editable: bool, visit: Visit<'_>) -> bool {
     let text = s(item, "text");
     let previous = ui.response().rect;
     ui.with_layout(Layout::top_down(Align::RIGHT), |ui| {
@@ -85,20 +94,24 @@ pub(super) fn bubble(ui: &mut Ui, item: &Value, editable: bool, generation: u64)
         // Keep a wrapped paragraph at that width; explicitly short lines
         // (for example a two-line address) still hug their content.
         let soft_wrapped = body.rows.len() > text.split('\n').count();
+        let copy_id = copy::target(item, visit.generation);
+        let owner = copy_id
+            .filter(|_| {
+                !visit.environment.trim().is_empty()
+                    && s(item, "threadId") == visit.thread
+                    && item
+                        .get("environmentId")
+                        .is_none_or(|v| v == visit.environment)
+            })
+            .map(|id| id.with(visit.environment));
         bubble.show(ui, |ui| {
-            if soft_wrapped {
-                ui.set_min_width(width);
-                ui.with_layout(Layout::top_down(Align::LEFT), |ui| ui.label(body));
-            } else {
-                ui.label(body);
-            }
+            fold::show(ui, body, soft_wrapped.then_some(width), owner, visit.reveal);
         });
 
         // Keep the keyboard target in the layout even when its toolbar is at rest.
         let active = super::assistant_message::engaged(ui, previous)
             || super::assistant_message::engaged(ui, ui.min_rect());
         ui.spacing_mut().interact_size.y = ui.text_style_height(&egui::TextStyle::Button);
-        let copy_id = copy::target(item, generation);
         if copy_id.is_some() {
             // The actions can use the whole lane even though the bubble is narrower.
             ui.set_max_width(lane);

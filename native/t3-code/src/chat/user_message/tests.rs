@@ -31,6 +31,8 @@ struct Row {
     bubble: Rect,
     body: Rect,
     lines: usize,
+    displayed: String,
+    toggle: Option<Rect>,
     edit: Option<Rect>,
     clicked: bool,
     copy: Option<Rect>,
@@ -49,6 +51,30 @@ fn draw(
     generation: u64,
     events: Vec<Event>,
 ) -> Row {
+    render(
+        ctx,
+        width,
+        item,
+        editable,
+        Visit {
+            environment: "local",
+            thread: "thread",
+            generation,
+            reveal: false,
+        },
+        events,
+    )
+}
+
+fn render(
+    ctx: &Context,
+    width: f32,
+    item: &Value,
+    editable: bool,
+    visit: Visit<'_>,
+    events: Vec<Event>,
+) -> Row {
+    let generation = visit.generation;
     let text = s(item, "text");
     let mut clicked = false;
     let out = ctx.run(
@@ -61,7 +87,7 @@ fn draw(
             egui::CentralPanel::default()
                 .frame(Frame::NONE)
                 .show(ctx, |ui| {
-                    clicked = bubble(ui, item, editable, generation);
+                    clicked = bubble(ui, item, editable, visit);
                 });
         },
     );
@@ -71,7 +97,19 @@ fn draw(
             _ => None,
         })
     };
-    let glyphs = label(text).unwrap();
+    let glyphs = label(text)
+        .or_else(|| {
+            label(crate::locale::tr("Show full message", "전체 메시지 표시"))?;
+            out.shapes.iter().find_map(|paint| match &paint.shape {
+                Shape::Text(t)
+                    if !t.galley.text().is_empty() && text.starts_with(t.galley.text()) =>
+                {
+                    Some(t)
+                }
+                _ => None,
+            })
+        })
+        .unwrap();
     assert!(!glyphs.galley.elided);
     assert!(glyphs.galley.rows.iter().all(|row| row.pos.x.abs() <= 1.));
     let body = glyphs.galley.rect.translate(glyphs.pos.to_vec2());
@@ -91,6 +129,10 @@ fn draw(
         bubble,
         body,
         lines: glyphs.galley.rows.len(),
+        displayed: glyphs.galley.text().to_owned(),
+        toggle: label(crate::locale::tr("Show full message", "전체 메시지 표시"))
+            .or_else(|| label(crate::locale::tr("Show less", "간략히 보기")))
+            .map(|t| t.galley.rect.translate(t.pos.to_vec2())),
         edit,
         clicked,
         copy: copy::target(item, generation)
@@ -349,3 +391,5 @@ fn copy_respects_selection_and_competing_input() {
     ime.push(Event::Ime(egui::ImeEvent::Enabled));
     assert!(show(ime).copied.is_empty());
 }
+
+mod fold;
