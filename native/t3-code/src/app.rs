@@ -1212,9 +1212,12 @@ impl eframe::App for App {
         self.browser_tick();
         self.device_tick(ctx);
         self.voice_tick(ctx);
+        #[cfg(feature = "athena-preview")]
+        let _outputs_input = self.prepare_outputs_sheet(ctx);
         self.shortcuts(ctx);
         if !self.hidden
             && (self.tools.panel == Panel::None
+                || self.outputs_sheet_layout(ctx)
                 || self.forge.open()
                 || ctx.content_rect().width() > 800.)
         {

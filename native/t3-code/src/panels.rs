@@ -11,6 +11,8 @@ use std::{path::Path, time::Duration};
 mod athena_preview;
 pub(crate) mod browser;
 pub(crate) mod device;
+#[cfg(feature = "athena-preview")]
+mod outputs_sheet;
 mod terminal;
 pub(crate) use terminal::LoginTerminal;
 mod git;
@@ -35,6 +37,8 @@ pub struct Tools {
     pub panel: Panel,
     #[cfg(any(test, feature = "athena-preview"))]
     athena_preview: athena_preview::Preview,
+    #[cfg(feature = "athena-preview")]
+    outputs_sheet: outputs_sheet::State,
     pub browser: browser::PanelState,
     pub device: device::PanelState,
     directory: String,
@@ -77,6 +81,24 @@ impl Tools {
 }
 
 impl App {
+    // Geometry is independent of who owns input. In particular a new
+    // approval/secret or a higher priority window can suspend the modal
+    // without collapsing the chat lane under an in-flight gesture.
+    pub(crate) fn outputs_sheet_layout(&self, _ctx: &Context) -> bool {
+        #[cfg(feature = "athena-preview")]
+        {
+            outputs_sheet::wants_sheet(
+                self.tools.panel == Panel::AthenaPreview,
+                self.commands.maximized,
+                _ctx.content_rect().width(),
+            )
+        }
+        #[cfg(not(feature = "athena-preview"))]
+        {
+            false
+        }
+    }
+
     pub fn toggle_panel(&mut self, panel: Panel) {
         if panel == self.tools.panel {
             self.tools.panel = Panel::None;
@@ -184,6 +206,9 @@ impl App {
     }
 
     pub fn side_panel(&mut self, ctx: &Context) {
+        if self.outputs_sheet_layout(ctx) {
+            return;
+        }
         let label = match self.tools.panel {
             Panel::Files => crate::locale::tr("Project files", "프로젝트 파일"),
             Panel::Diff => crate::locale::tr("Changes", "변경 사항"),
