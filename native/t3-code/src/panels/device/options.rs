@@ -28,7 +28,7 @@ fn kind_title(kind: &str) -> &'static str {
         other => other,
     }
 }
-fn host_title(host: &Value) -> &str {
+pub(super) fn host_title(host: &Value) -> &str {
     let name = host_name(host);
     if host["kind"] == "local" {
         tr("This computer", name)
@@ -36,7 +36,7 @@ fn host_title(host: &Value) -> &str {
         name
     }
 }
-fn status_chip(ui: &mut Ui, state: &Value) {
+pub(super) fn status_chip(ui: &mut Ui, state: &Value) {
     let (name, color) = status(state);
     let english = match name {
         "연결됨" => "Connected",

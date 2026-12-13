@@ -207,11 +207,12 @@ impl App {
         }
     }
     pub(crate) fn device_panel(&mut self, ui: &mut Ui) {
+        use crate::locale::tr;
         let busy = self.device_busy();
         ui.horizontal(|ui|{
-            if button(ui,Icon::Settings,"기기 설정",false).clicked(){self.open_settings(11);}
+            if button(ui,Icon::Settings,tr("Device settings", "기기 설정"),false).clicked(){self.open_settings(11);}
             if busy{ui.spinner();}
-            if self.config["settings"]["projectSettingsOverrides"][&self.project]["enableAgentDeviceAccess"].as_bool().unwrap_or(self.tools.device.data["agentAccessEnabled"]==true)&&self.tools.device.data["hostStatus"]!="disabled"{chip(ui,"에이전트 허용",accent());}
+            if self.config["settings"]["projectSettingsOverrides"][&self.project]["enableAgentDeviceAccess"].as_bool().unwrap_or(self.tools.device.data["agentAccessEnabled"]==true)&&self.tools.device.data["hostStatus"]!="disabled"{chip(ui,tr("Agent access enabled", "에이전트 허용"),accent());}
         });
         self.tools.device.error(ui);
         let data = &self.tools.device.data;
@@ -219,16 +220,30 @@ impl App {
             || data.is_null() && self.config["settings"]["enableDeviceSupport"] != true
         {
             ui.add_space(22.);
-            ui.label(RichText::new("기기에서 테스트하기").strong().size(17.));
+            ui.label(
+                RichText::new(tr("Test on a device", "기기에서 테스트하기"))
+                    .strong()
+                    .size(17.),
+            );
             ui.add_space(6.);
-            ui.label("iOS 시뮬레이터와 Android 에뮬레이터, 연결한 휴대전화를 이 대화에서 열 수 있습니다.");
+            ui.label(tr("Open an iOS simulator, an Android emulator or a connected phone in this thread.", "iOS 시뮬레이터와 Android 에뮬레이터, 연결한 휴대전화를 이 대화에서 열 수 있습니다."));
             ui.add_space(10.);
             caption(
                 ui,
-                "이 컴퓨터에서 Xcode와 Android SDK를 확인합니다. 에이전트의 기기 접근은 설정에서 별도로 관리할 수 있습니다.",
+                tr(
+                    "Checks this computer for Xcode and the Android SDK. You can manage agent access to devices separately in Settings.",
+                    "이 컴퓨터에서 Xcode와 Android SDK를 확인합니다. 에이전트의 기기 접근은 설정에서 별도로 관리할 수 있습니다.",
+                ),
             );
             ui.add_space(10.);
-            if !busy && primary(ui, Icon::Device, "기기 기능 켜기").clicked() {
+            if !busy
+                && primary(
+                    ui,
+                    Icon::Device,
+                    tr("Enable device support", "기기 기능 켜기"),
+                )
+                .clicked()
+            {
                 self.device_job(
                     Setup,
                     "device.configure",
@@ -238,8 +253,11 @@ impl App {
             return;
         }
         if self.thread.is_empty() {
-            ui.label("기기를 연결할 대화를 선택하세요.");
-            if primary(ui, Icon::Plus, "새 대화").clicked() {
+            ui.label(tr(
+                "Select a thread to connect a device.",
+                "기기를 연결할 대화를 선택하세요.",
+            ));
+            if primary(ui, Icon::Plus, tr("New thread", "새 대화")).clicked() {
                 self.create(self.project.clone());
             }
             return;
@@ -267,7 +285,7 @@ impl App {
                         page.choose(id);
                     }
                 }
-                if button(ui, Icon::Plus, "추가", page.chooser).clicked() {
+                if button(ui, Icon::Plus, tr("Add", "추가"), page.chooser).clicked() {
                     page.chooser = true;
                     page.confirm = None;
                 }
@@ -279,34 +297,44 @@ impl App {
             let closing = row["deviceId"].is_string();
             ui.add_space(10.);
             ui.strong(if closing {
-                "기기를 종료할까요?"
+                tr("Power off device?", "기기를 종료할까요?")
             } else {
-                "원격 기기를 시작할까요?"
+                tr("Start remote device?", "원격 기기를 시작할까요?")
             });
             let host = hosts(&page.data).find(|h| h["id"] == row["hostId"]);
             if closing {
-                ui.label(
+                ui.label(tr(
+                    "This stops apps on the device and makes it unavailable in other threads.",
                     "기기의 앱 실행이 중단되며 다른 대화에서도 이 기기를 사용할 수 없게 됩니다.",
-                );
+                ));
             } else {
                 ui.label(format!(
                     "{} · {}",
-                    host.map(host_name).unwrap_or_default(),
+                    host.map(options::host_title).unwrap_or_default(),
                     s(&row, "name")
                 ));
                 if host.is_some_and(|h| h["kind"] == "eas") {
-                    ui.label("Expo 계정에 실행 시간만큼 요금이 청구될 수 있습니다. 마지막 대화에서 연결을 닫으면 종료를 요청합니다.");
+                    ui.label(tr("Expo may charge your account for the time this device runs. Closing it in the last thread requests a shutdown.", "Expo 계정에 실행 시간만큼 요금이 청구될 수 있습니다. 마지막 대화에서 연결을 닫으면 종료를 요청합니다."));
                 } else {
-                    ui.label("Simlock에서 이 기기를 임대합니다. 다른 작업에서 사용하지 않는 기기인지 확인하세요.");
+                    ui.label(tr("This leases the device from Simlock. Make sure no other task is using it.", "Simlock에서 이 기기를 임대합니다. 다른 작업에서 사용하지 않는 기기인지 확인하세요."));
                 }
             }
             ui.add_space(10.);
             ui.horizontal(|ui| {
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     self.tools.device.confirm = None;
                 }
                 if !busy
-                    && primary(ui, Icon::Check, if closing { "종료" } else { "시작" }).clicked()
+                    && primary(
+                        ui,
+                        Icon::Check,
+                        if closing {
+                            tr("Power off", "종료")
+                        } else {
+                            tr("Start", "시작")
+                        },
+                    )
+                    .clicked()
                 {
                     self.tools.device.confirm = None;
                     if closing {
@@ -332,7 +360,14 @@ impl App {
             .cloned()
             .unwrap_or_default();
         ui.horizontal_wrapped(|ui| {
-            if button(ui, Icon::Settings, "제어", self.tools.device.controls).clicked() {
+            if button(
+                ui,
+                Icon::Settings,
+                tr("Controls", "제어"),
+                self.tools.device.controls,
+            )
+            .clicked()
+            {
                 let active = !self.tools.device.controls;
                 self.tools.device.controls = active;
                 if active {
@@ -341,13 +376,13 @@ impl App {
             }
             if !busy
                 && ui
-                    .button("닫기")
-                    .on_hover_text("이 대화에서 기기 닫기")
+                    .button(tr("Close", "닫기"))
+                    .on_hover_text(tr("Close device in this thread", "이 대화에서 기기 닫기"))
                     .clicked()
             {
                 self.device_job(Close, "device.close", session.clone());
             }
-            if d["physical"] != true && !busy && ui.button("종료").clicked() {
+            if d["physical"] != true && !busy && ui.button(tr("Power off", "종료")).clicked() {
                 self.tools.device.confirm = Some(session.clone());
             }
         });
@@ -380,22 +415,23 @@ impl App {
         self.device_job(Open,"device.open",json!({"threadId":self.thread,"hostId":d["hostId"],"deviceId":d["id"],"platform":d["platform"]}));
     }
     fn device_picker(&mut self, ui: &mut Ui) {
+        use crate::locale::tr;
         let busy = self.device_busy();
         let page = &mut self.tools.device;
         ui.add_space(5.);
         ui.add(
             egui::TextEdit::singleline(&mut page.query)
-                .hint_text("기기 이름 또는 OS 검색")
+                .hint_text(tr("Search by device name or OS", "기기 이름 또는 OS 검색"))
                 .desired_width(f32::INFINITY),
         );
         if hosts(&page.data).count() > 1 {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut page.host_filter, String::new(), "전체");
+                ui.selectable_value(&mut page.host_filter, String::new(), tr("All", "전체"));
                 for host in hosts(&page.data) {
                     ui.selectable_value(
                         &mut page.host_filter,
                         s(host, "id").into(),
-                        host_name(host),
+                        options::host_title(host),
                     );
                 }
             });
@@ -412,14 +448,16 @@ impl App {
                         continue;
                     }
                     let info = &page.data["hostStatuses"][id];
-                    let (label, color) = status(info);
                     ui.add_space(10.);
                     ui.horizontal_wrapped(|ui| {
-                        ui.strong(host_name(h));
-                        chip(ui, label, color);
+                        ui.strong(options::host_title(h));
+                        options::status_chip(ui, info);
                         if !busy
                             && button(ui, Icon::Refresh, "", false)
-                                .on_hover_text("이 호스트만 다시 확인")
+                                .on_hover_text(tr(
+                                    "Recheck this host only",
+                                    "이 호스트만 다시 확인",
+                                ))
                                 .clicked()
                         {
                             refresh = Some(id.to_string());
@@ -433,18 +471,18 @@ impl App {
                         .iter()
                         .filter(|d| d["hostId"] == id)
                     {
-                        let detail = format!(
-                            "{} · {} {}",
-                            if d["physical"] == true {
-                                "실물 기기"
-                            } else if d["booted"] == true {
-                                "실행 중"
-                            } else {
-                                "시작 가능"
-                            },
-                            platform(d),
-                            s(d, "version")
-                        );
+                        // Preserve the existing filter text across language changes.
+                        let state = if d["physical"] == true {
+                            ("Physical", "실물 기기")
+                        } else if d["booted"] == true {
+                            ("Running", "실행 중")
+                        } else {
+                            ("Ready to start", "시작 가능")
+                        };
+                        let describe = |label: &str| {
+                            format!("{} · {} {}", label, platform(d), s(d, "version"))
+                        };
+                        let detail = describe(state.1);
                         if !format!("{} {detail}", s(d, "name"))
                             .to_lowercase()
                             .contains(&page.query.trim().to_lowercase())
@@ -474,15 +512,15 @@ impl App {
                                         ui.vertical(|ui| {
                                             ui.set_width((ui.available_width() - 58.).max(85.));
                                             ui.label(RichText::new(s(d, "name")).strong());
-                                            caption(ui, &detail);
+                                            caption(ui, &describe(tr(state.0, state.1)));
                                         });
                                         if ui
                                             .add_enabled(
                                                 !busy,
                                                 egui::Button::new(if d["booted"] == true {
-                                                    "열기"
+                                                    tr("Open", "열기")
                                                 } else {
-                                                    "시작"
+                                                    tr("Start", "시작")
                                                 }),
                                             )
                                             .clicked()
@@ -499,7 +537,10 @@ impl App {
                         ui.add_space(3.);
                     }
                     if count == 0 && !busy && info["status"] != "failed" {
-                        caption(ui, "조건에 맞는 기기가 없습니다.");
+                        caption(
+                            ui,
+                            tr("No matching devices.", "조건에 맞는 기기가 없습니다."),
+                        );
                     }
                 }
             });

@@ -1,6 +1,7 @@
 //! The same effective server and skill list is shown at each level.
 //! Turning something off for a thread never edits the transport it inherits.
 use super::*;
+use crate::locale::{message, tr};
 use forms::{card, text};
 use zeroize::Zeroize;
 mod editor;
@@ -36,7 +37,28 @@ pub(super) struct Agents {
     candidates: bool,
     login: Option<Login>,
     skills: bool,
-    error: String,
+    error: Option<AgentError>,
+}
+
+// Translate only local form validation. Remote errors can contain arbitrary
+// server text, including the same words, and must stay verbatim.
+#[cfg_attr(test, derive(Debug))]
+enum AgentError {
+    MissingName,
+    DuplicateName,
+    Server(String),
+}
+impl AgentError {
+    fn text(&self) -> &str {
+        match self {
+            Self::MissingName => tr("Enter a server name.", "서버 이름을 입력하세요."),
+            Self::DuplicateName => tr(
+                "T3 Code already has a server with this name.",
+                "같은 이름의 서버가 있습니다.",
+            ),
+            Self::Server(message) => message,
+        }
+    }
 }
 #[derive(Default)]
 struct Login {
@@ -113,7 +135,7 @@ impl App {
             Scan => t.scan = data,
             Save => {
                 t.editor = None;
-                t.error.clear();
+                t.error = None;
                 self.config["settings"] = data;
                 self.load_agent_tools();
             }
@@ -133,20 +155,20 @@ impl App {
             }
             SignIn | SignOut => {
                 t.login = None;
-                t.error.clear();
+                t.error = None;
                 self.load_agent_tools();
             }
         }
     }
     pub fn agent_error(&mut self, action: Operation, error: String) {
         let t = &mut self.settings.agents;
-        t.error = error;
+        t.error = (!error.is_empty()).then_some(AgentError::Server(error));
         if action == Start {
             t.login = None;
         }
     }
     fn save_agent_patch(&mut self, value: Value) {
-        self.settings.agents.error.clear();
+        self.settings.agents.error = None;
         let patch = project_patch(
             &self.config["settings"],
             &self.project,
@@ -203,8 +225,8 @@ impl App {
         let busy = [Save, Switch, Start, SignIn, SignOut]
             .iter()
             .any(|v| self.jobs.busy(Job::Agent(*v)));
-        if !self.settings.agents.error.is_empty() {
-            ui.colored_label(error_color(), &self.settings.agents.error);
+        if let Some(error) = &self.settings.agents.error {
+            ui.colored_label(error_color(), error.text());
         }
         if self.settings.agents.editor.is_some() {
             self.server_editor(ui, busy);
@@ -220,35 +242,35 @@ impl App {
             let before=t.scope;
             let mut refresh=false;
             ui.horizontal_wrapped(|ui|{
-                for (scope,name) in [(Scope::All,"전체"),(Scope::Project,"이 프로젝트"),(Scope::Thread,"이 대화")]{
+                for (scope,name) in [(Scope::All,tr("All projects", "전체")),(Scope::Project,tr("This project", "이 프로젝트")),(Scope::Thread,tr("This thread", "이 대화"))]{
                     if scope==Scope::Thread&&self.thread.is_empty(){continue;}
                     ui.selectable_value(&mut t.scope,scope,name);
                 }
                 ui.separator();
-                if button(ui,Icon::Refresh,"새로고침",false).clicked(){refresh=true;}
+                if button(ui,Icon::Refresh,tr("Refresh", "새로고침"),false).clicked(){refresh=true;}
                 if self.jobs.busy(Job::Agent(List)){ui.spinner();}
             });
             if refresh||t.scope!=before{
-                t.list=Value::Null;t.candidates=false;t.error.clear();t.query.clear();
+                t.list=Value::Null;t.candidates=false;t.error=None;t.query.clear();
                 self.load_agent_tools();return;
             }
             caption(ui,match t.scope{
-                Scope::All=>"모든 프로젝트에 적용되는 기본 설정입니다. 변경 사항은 다음 메시지부터 적용됩니다.",
-                Scope::Project=>"프로젝트에서만 사용할 서버를 추가하거나 전체 설정을 덮어쓸 수 있습니다.",
-                Scope::Thread=>"이 대화의 다음 메시지부터 적용됩니다. 기본값을 선택하면 프로젝트 설정을 따릅니다.",
+                Scope::All=>tr("Defaults for all projects. Changes take effect with the next message.", "모든 프로젝트에 적용되는 기본 설정입니다. 변경 사항은 다음 메시지부터 적용됩니다."),
+                Scope::Project=>tr("Add servers just for this project or override the defaults.", "프로젝트에서만 사용할 서버를 추가하거나 전체 설정을 덮어쓸 수 있습니다."),
+                Scope::Thread=>tr("Changes apply from the next message in this thread. Restore defaults to use the project settings.", "이 대화의 다음 메시지부터 적용됩니다. 기본값을 선택하면 프로젝트 설정을 따릅니다."),
             });
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui|{
-                for (skills,label,key) in [(false,"MCP 서버","mcpServers"),(true,"스킬","skills")]{
+                for (skills,label,key) in [(false,tr("MCP servers", "MCP 서버"),"mcpServers"),(true,tr("Skills", "스킬"),"skills")]{
                     let enabled=rows(&t.list,key).iter().filter(|v|v["enabled"]==true).count();
                     ui.selectable_value(&mut t.skills,skills,format!("{label}  {enabled}/{}",rows(&t.list,key).len()));
                 }
-                ui.add(egui::TextEdit::singleline(&mut t.query).desired_width(154.).hint_text("이름 또는 설명 검색"));
+                ui.add(egui::TextEdit::singleline(&mut t.query).desired_width(154.).hint_text(tr("Search by name or description", "이름 또는 설명 검색")));
                 if !t.skills&&t.scope!=Scope::Thread{
                     let locked=policy.pinned("mcpServers");
                     if locked{caption(ui,&policy.reason());}
-                    if ui.add_enabled_ui(!locked,|ui|primary(ui,Icon::Plus,"서버 추가")).inner.clicked(){t.editor=Some(Editor::new(None,None));}
-                    if ui.add_enabled_ui(!locked,|ui|button(ui,Icon::Folder,"가져오기",t.candidates)).inner.clicked(){
+                    if ui.add_enabled_ui(!locked,|ui|primary(ui,Icon::Plus,tr("Add server", "서버 추가"))).inner.clicked(){t.editor=Some(Editor::new(None,None));}
+                    if ui.add_enabled_ui(!locked,|ui|button(ui,Icon::Folder,tr("Import", "가져오기"),t.candidates)).inner.clicked(){
                         t.candidates = !t.candidates;
                         if t.candidates{self.jobs.submit(Job::Agent(Scan),self.generation,"tools.agentMcpServers",json!({}));}
                     }
@@ -262,11 +284,11 @@ impl App {
                 let mut changed=false;
                 card(ui,|ui|{
                     ui.horizontal_wrapped(|ui|{
-                        changed=managed_checkbox(ui, &self.config, "mcpGatewayEnabled", &mut active, "T3 Code에서 MCP 로그인 관리");
+                        changed=managed_checkbox(ui, &self.config, "mcpGatewayEnabled", &mut active, tr("Manage MCP sign-ins in T3 Code", "T3 Code에서 MCP 로그인 관리"));
                         chip(ui,"Labs",muted());
                         if self.jobs.busy(Job::Agent(Gateway)){ui.spinner();}
                     });
-                    caption(ui,"로그인한 HTTP 서버의 인증 정보는 이 환경에 암호화해 보관합니다.");
+                    caption(ui,tr("Credentials for HTTP servers you sign in to are encrypted and stored in this environment.", "로그인한 HTTP 서버의 인증 정보는 이 환경에 암호화해 보관합니다."));
                 });
                 if changed{self.save_agent_patch(json!({"mcpGatewayEnabled":active}));}
             }
@@ -334,16 +356,19 @@ impl App {
                             chip(
                                 ui,
                                 if item["definedBy"] == "project" {
-                                    "프로젝트"
+                                    tr("Project", "프로젝트")
                                 } else {
-                                    "전체"
+                                    tr("All projects", "전체")
                                 },
                                 muted(),
                             );
                             if scope != Scope::Thread
                                 && !inherited
                                 && ui
-                                    .add_enabled(!locked, egui::Button::new("편집").small())
+                                    .add_enabled(
+                                        !locked,
+                                        egui::Button::new(tr("Edit", "편집")).small(),
+                                    )
                                     .clicked()
                             {
                                 edit = true;
@@ -353,18 +378,23 @@ impl App {
                             {
                                 match s(row, "signIn") {
                                     "signed-in" => {
-                                        chip(ui, "로그인됨", success());
-                                        if ui.small_button("로그아웃").clicked() {
+                                        chip(ui, tr("Signed in", "로그인됨"), success());
+                                        if ui.small_button(tr("Sign out", "로그아웃")).clicked()
+                                        {
                                             account = Some((name.into(), false));
                                         }
                                     }
                                     "signed-out" if row["unavailable"].is_null() => {
-                                        if ui.small_button("로그인").clicked() {
+                                        if ui.small_button(tr("Sign in", "로그인")).clicked() {
                                             account = Some((name.into(), true));
                                         }
                                     }
                                     "unreachable" => {
-                                        chip(ui, "연결 확인 필요", error_color());
+                                        chip(
+                                            ui,
+                                            tr("Check connection", "연결 확인 필요"),
+                                            error_color(),
+                                        );
                                     }
                                     _ => {}
                                 }
@@ -375,7 +405,11 @@ impl App {
                         }
                         if changed
                             && ui
-                                .add_enabled(!locked, egui::Button::new("기본값으로 복원").small())
+                                .add_enabled(
+                                    !locked,
+                                    egui::Button::new(tr("Restore defaults", "기본값으로 복원"))
+                                        .small(),
+                                )
                                 .clicked()
                         {
                             change = Some((name.to_owned(), None));
@@ -390,23 +424,44 @@ impl App {
                 t.editor = Some(Editor::new(Some(name), Some(entry.clone())));
             }
             if shown >= 200 {
-                caption(ui, "검색어를 입력해 목록을 좁혀 주세요.");
+                caption(
+                    ui,
+                    tr(
+                        "Search to narrow down the list.",
+                        "검색어를 입력해 목록을 좁혀 주세요.",
+                    ),
+                );
                 break;
             }
         }
         if shown == 0 && !self.jobs.busy(Job::Agent(List)) {
             card(ui, |ui| {
                 if !needle.is_empty() {
-                    ui.label("검색 결과가 없습니다.");
+                    ui.label(tr("No results found.", "검색 결과가 없습니다."));
                 } else if skills {
-                    ui.label("이 위치에서 발견한 스킬이 없습니다.");
+                    ui.label(tr(
+                        "No skills found here.",
+                        "이 위치에서 발견한 스킬이 없습니다.",
+                    ));
                     caption(
                         ui,
-                        "프로젝트 또는 제공자의 skills 폴더에 SKILL.md를 추가한 뒤 새로고침하세요.",
+                        tr(
+                            "Add SKILL.md to the skills folder for your project or provider, then refresh.",
+                            "프로젝트 또는 제공자의 skills 폴더에 SKILL.md를 추가한 뒤 새로고침하세요.",
+                        ),
                     );
                 } else {
-                    ui.label("등록된 MCP 서버가 없습니다.");
-                    caption(ui, "전체 또는 프로젝트 범위에서 서버를 추가할 수 있습니다.");
+                    ui.label(tr(
+                        "No MCP servers configured.",
+                        "등록된 MCP 서버가 없습니다.",
+                    ));
+                    caption(
+                        ui,
+                        tr(
+                            "Add servers under All projects or This project.",
+                            "전체 또는 프로젝트 범위에서 서버를 추가할 수 있습니다.",
+                        ),
+                    );
                 }
             });
         }
@@ -436,19 +491,25 @@ impl App {
     }
     fn gateway_login(&mut self, ui: &mut Ui, busy: bool) {
         let login = self.settings.agents.login.as_mut().unwrap();
-        heading(ui, &format!("{} 로그인", login.server));
+        heading(ui, &message!("Sign in to {}", "{} 로그인", login.server));
         if login.url.is_empty() {
             ui.spinner();
         } else {
-            ui.hyperlink_to("브라우저에서 로그인", login.url.clone());
+            ui.hyperlink_to(
+                tr("Open sign-in page", "브라우저에서 로그인"),
+                login.url.clone(),
+            );
             caption(
                 ui,
-                "로그인 후 브라우저 주소창에 표시된 전체 주소를 아래에 붙여넣으세요. 연결할 수 없다는 화면이 표시될 수 있습니다.",
+                tr(
+                    "After signing in, paste the full address from your browser below, even if the page fails to load.",
+                    "로그인 후 브라우저 주소창에 표시된 전체 주소를 아래에 붙여넣으세요. 연결할 수 없다는 화면이 표시될 수 있습니다.",
+                ),
             );
             let mut response = egui::TextEdit::singleline(&mut login.callback)
                 .password(true)
                 .desired_width(f32::INFINITY)
-                .hint_text("콜백 주소")
+                .hint_text(tr("Callback URL", "콜백 주소"))
                 .char_limit(16384)
                 .show(ui);
             response.state.clear_undoer();
@@ -458,16 +519,16 @@ impl App {
         let mut finish = false;
         ui.horizontal(|ui| {
             if !busy && !login.callback.is_empty() {
-                finish = primary(ui, Icon::Check, "로그인 완료").clicked();
+                finish = primary(ui, Icon::Check, tr("Finish sign-in", "로그인 완료")).clicked();
             }
-            cancel = button(ui, Icon::Back, "돌아가기", false).clicked();
+            cancel = button(ui, Icon::Back, tr("Back", "돌아가기"), false).clicked();
         });
         if finish {
             let input = json!({"server":login.server,"callbackUrl":login.callback});
             self.load(Job::Agent(SignIn), "mcpGateway.signIn.complete", input);
         } else if cancel {
             self.settings.agents.login = None;
-            self.settings.agents.error.clear();
+            self.settings.agents.error = None;
         }
     }
 }
