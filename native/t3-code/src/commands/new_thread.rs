@@ -97,6 +97,7 @@ fn projects(visit: &PaletteVisit, config: &Value, shell: &Value) -> Option<Proje
         &config["managedPolicy"],
         &config["settings"]["defaultRuntimeMode"],
         &config["settings"]["defaultModelSelection"],
+        &config["settings"]["projectSettingsFolded"],
     ));
     let choices = offered
         .into_iter()
@@ -118,6 +119,8 @@ fn projects(visit: &PaletteVisit, config: &Value, shell: &Value) -> Option<Proje
                 &p["updatedAt"],
                 &p["pinnedAt"],
                 &p["defaultModelSelection"],
+                config["settings"]["projectSettingsOverrides"][s(p, "id")]
+                    .get("defaultModelSelection"),
                 &p["defaultThreadEnvMode"],
             ));
             stamp = stamp.with(token);
@@ -415,9 +418,12 @@ impl App {
             }
         }
         let mut list = projects(&visit, &self.config, &self.shell)?;
-        list.stamp = list
-            .stamp
-            .with((&self.provider, &self.detail["thread"]["modelSelection"]));
+        list.stamp = list.stamp.with((
+            &self.provider,
+            &self.model,
+            &self.options,
+            &self.detail["thread"]["modelSelection"],
+        ));
         Some(list)
     }
 

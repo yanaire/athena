@@ -421,39 +421,15 @@ impl App {
         if self.jobs.busy(Job::Create) {
             return;
         }
-        let selected = rows(&self.config, "providers")
-            .iter()
-            .find(|p| {
-                p["instanceId"] == self.provider && p["installed"] == true && p["enabled"] == true
-            })
-            .or_else(|| {
-                rows(&self.config, "providers")
-                    .iter()
-                    .find(|p| p["installed"] == true && p["enabled"] == true)
-            });
-        let config_project = rows(&self.shell, "projects")
-            .iter()
-            .find(|p| p["id"] == project);
-        let preferred = config_project
-            .and_then(|p| p.get("defaultModelSelection"))
-            .filter(|v| v.is_object())
-            .or_else(|| {
-                self.config["settings"]
-                    .get("defaultModelSelection")
-                    .filter(|v| v.is_object())
-            });
-        let selection=preferred.cloned().or_else(||selected.and_then(|p|Some(json!({"instanceId":p["instanceId"],"model":rows(p,"models").first()?["slug"]}))))
-            .unwrap_or_else(||self.detail["thread"]["modelSelection"].clone());
-        if selection.is_null() {
+        let Some(selection) = self.new_thread_selection(&project) else {
             self.error = Some(
                 crate::locale::tr(
-                    "No providers are available.",
-                    "사용 가능한 제공자가 없습니다.",
-                )
-                .into(),
+                    "No available model could be verified for this project. Check the provider and try again.",
+                    "이 프로젝트에 쓸 모델을 확인할 수 없습니다. 제공자 설정을 확인하고 다시 시도해 주세요.",
+                ).into(),
             );
             return;
-        }
+        };
         self.load(Job::Create,"orchestration.launchThread",json!({"commandId":id(),"threadId":id(),"projectId":project,
             "creationSource":"web","title":title,"modelSelection":selection,
             "runtimeMode":self.config["settings"]["defaultRuntimeMode"].as_str().unwrap_or("approval-required"),"interactionMode":"default","workspaceStrategy":strategy}));

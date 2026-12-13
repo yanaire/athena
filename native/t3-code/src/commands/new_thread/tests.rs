@@ -118,3 +118,20 @@ fn opening_and_editing_with_enter_never_launch_the_first_match() {
     assert!(matches!(frame(vec![enter(false)]), Pick::Open));
     assert!(matches!(frame(vec![enter(true)]), Pick::Select(1)));
 }
+
+#[test]
+fn destination_stamp_treats_reset_and_override_as_different_from_inheritance() {
+    let (visit, shell) = fixture();
+    let mut config = json!({"settings":{"projectSettingsOverrides":{"p":{}}}});
+    let before = projects(&visit, &config, &shell).unwrap().stamp;
+    config["settings"]["projectSettingsOverrides"]["p"]["defaultModelSelection"] = Value::Null;
+    let reset = projects(&visit, &config, &shell).unwrap().stamp;
+    assert_ne!(before, reset);
+    config["settings"]["projectSettingsOverrides"]["p"]["defaultModelSelection"] =
+        json!({"instanceId":"lab","model":"shared"});
+    let first = projects(&visit, &config, &shell).unwrap().stamp;
+    assert_ne!(reset, first);
+    config["settings"]["projectSettingsOverrides"]["p"]["defaultModelSelection"]["instanceId"] =
+        json!("home");
+    assert_ne!(first, projects(&visit, &config, &shell).unwrap().stamp);
+}
