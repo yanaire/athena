@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 mod binding_labels;
 mod favorites;
-mod find;
+pub(crate) mod find;
 mod keyboard;
 mod new_thread;
 mod organize;

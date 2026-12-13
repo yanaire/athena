@@ -2,7 +2,8 @@
 //! a browser context and remote image links are never fetched implicitly.
 use crate::{locale::tr, theme::*};
 use egui::{Color32, FontId, Frame, Label, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use std::borrow::Cow;
 
 #[derive(Default)]
 struct Block {
@@ -110,6 +111,16 @@ impl Block {
         } else {
             show(ui);
         }
+        self.show_links(ui);
+    }
+
+    fn finish_link(&mut self) {
+        if let Some(url) = self.url.take() {
+            self.links.push(url);
+        }
+    }
+
+    fn show_links(&mut self, ui: &mut Ui) {
         if !self.links.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for url in self.links.drain(..) {
@@ -158,6 +169,125 @@ impl Block {
 }
 
 pub fn code(ui: &mut Ui, lang: &str, source: &str) {
+    code_block(ui, lang, source, None);
+}
+
+#[cfg(test)]
+mod wrap_tests;
+
+// The automatic Copy ID stays first. The response-specific second action
+// uses its own ID and does not move Copy.
+fn wrap_button(ui: &mut Ui, copy: egui::Rect, owner: egui::Id, wrapped: bool) -> egui::Response {
+    use egui::{Rect, Sense, WidgetInfo, WidgetType, pos2, vec2};
+    let mut center = pos2(copy.left() - 15., copy.center().y);
+    if center.x - 10. < ui.max_rect().left() {
+        // A narrow header may only fit one action at a time.
+        center = pos2(copy.right() - 10., copy.bottom() + 14.);
+    }
+    let rect = Rect::from_center_size(center, vec2(20., 20.));
+    ui.expand_to_include_rect(rect);
+    let r = ui.interact(rect, owner.with("code-wrap-button"), Sense::click());
+    let label = if wrapped {
+        tr("Disable line wrap", "줄바꿈 끄기")
+    } else {
+        tr("Wrap lines", "줄바꿈 켜기")
+    };
+    r.widget_info(|| WidgetInfo::selected(WidgetType::Button, r.enabled(), wrapped, label));
+    let p = ui.painter();
+    let hot = r.hovered() || r.has_focus();
+    if hot || wrapped {
+        p.rect_filled(rect, 4., if hot { hover_fill() } else { pale() });
+    }
+    if r.has_focus() {
+        p.rect_stroke(
+            rect,
+            4.,
+            Stroke::new(1_f32, accent()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let color = if wrapped {
+        accent()
+    } else if hot {
+        ink()
+    } else {
+        muted()
+    };
+    let stroke = Stroke::new(1.25_f32, color);
+    let at = |x, y| center + vec2(x, y);
+    p.line_segment([at(-6., -4.), at(6., -4.)], stroke);
+    p.line_segment([at(-6., 4.), at(-2., 4.)], stroke);
+    p.add(egui::Shape::line(
+        vec![
+            at(-6., 0.),
+            at(4., 0.),
+            at(5.5, 0.6),
+            at(6., 2.),
+            at(5.5, 3.4),
+            at(4., 4.),
+            at(1., 4.),
+        ],
+        stroke,
+    ));
+    p.add(egui::Shape::line(
+        vec![at(3., 2.), at(1., 4.), at(3., 6.)],
+        stroke,
+    ));
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+}
+
+fn code_gesture(input: &egui::InputState) -> bool {
+    use egui::{Event, Key, PointerButton};
+    let (mut down, mut up, mut keys, mut spaces) = (0, 0, 0, 0);
+    let mut space = false;
+    for e in &input.raw.events {
+        match e {
+            Event::PointerButton {
+                button: PointerButton::Primary,
+                pressed,
+                modifiers,
+                ..
+            } if modifiers.is_none() => {
+                if *pressed {
+                    down += 1
+                } else {
+                    up += 1
+                }
+            }
+            Event::Key {
+                key: key @ (Key::Space | Key::Enter),
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } if modifiers.is_none() => {
+                keys += 1;
+                space = *key == Key::Space;
+            }
+            Event::Text(t) if t == " " => spaces += 1,
+            Event::Key { pressed: true, .. }
+            | Event::PointerButton { .. }
+            | Event::Text(_)
+            | Event::Paste(_)
+            | Event::Copy
+            | Event::Cut
+            | Event::Ime(_)
+            | Event::MouseWheel { .. }
+            | Event::WindowFocused(false) => return false,
+            _ => {}
+        }
+    }
+    input.focused
+        && input.modifiers.is_none()
+        && (!input.pointer.any_down() || keys == 0)
+        && (spaces == 0 || spaces == 1 && space)
+        && matches!((down, up, keys), (0 | 1, 0 | 1, 0) | (0, 0, 1))
+}
+
+fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>) {
+    let mut wrapped = owner
+        .is_some_and(|id| ui.data(|d| d.get_temp::<bool>(id.with("code-wrapped")).unwrap_or(true)));
     Frame::new()
         .fill(side())
         .corner_radius(8)
@@ -174,14 +304,61 @@ pub fn code(ui: &mut Ui, lang: &str, source: &str) {
                     },
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button(tr("Copy code", "코드 복사")).clicked() {
-                        ui.ctx().copy_text(source.to_owned());
+                    let copy = ui.small_button(tr("Copy code", "코드 복사"));
+                    let Some(id) = owner else {
+                        if copy.clicked() {
+                            ui.ctx().copy_text(source.to_owned());
+                        }
+                        return;
+                    };
+                    let wrap = wrap_button(ui, copy.rect, id, wrapped);
+                    // Copy's automatic ID can be reused for a different code
+                    // block. Retire held input on a visit change or mixed batch.
+                    let slot = copy.id.with("code-header");
+                    let pass = ui.ctx().cumulative_pass_nr();
+                    let hit = copy.clicked() != wrap.clicked();
+                    let (held, clean) = ui.input(|i| {
+                        let held = i.pointer.any_down();
+                        (held, (!held && !hit) || code_gesture(i))
+                    });
+                    let ready = ui.data_mut(|d| {
+                        let same = d.get_temp::<(egui::Id, u64, bool)>(slot).is_some_and(
+                            |(old, last, invalid)| {
+                                old == id && last.checked_add(1) == Some(pass) && !invalid
+                            },
+                        );
+                        let ready = same && clean;
+                        d.insert_temp(slot, (id, pass, held && !ready));
+                        ready && !held
+                    });
+                    if ready && hit {
+                        let hit = if copy.clicked() { &copy } else { &wrap };
+                        if !ui.clip_rect().contains(hit.rect.center())
+                            || hit.clicked_by(egui::PointerButton::Primary)
+                                && !hit
+                                    .interact_pointer_pos()
+                                    .is_some_and(|at| hit.interact_rect.contains(at))
+                        {
+                            return;
+                        }
+                        if wrap.clicked() {
+                            wrapped = !wrapped;
+                            ui.data_mut(|d| d.insert_temp(id.with("code-wrapped"), wrapped));
+                            ui.ctx().request_repaint();
+                        } else {
+                            ui.ctx().copy_text(source.to_owned());
+                        }
                     }
                 });
             });
             ui.separator();
-            egui::ScrollArea::both()
-                .id_salt(ui.next_auto_id())
+            let area = if wrapped {
+                // An old horizontal offset must not clip the first wrapped frame.
+                egui::ScrollArea::vertical().horizontal_scroll_offset(0.)
+            } else {
+                egui::ScrollArea::both()
+            };
+            area.id_salt(owner.map_or_else(|| ui.next_auto_id(), |id| id.with("code-scroll")))
                 .max_height(390.)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -205,17 +382,32 @@ pub fn code(ui: &mut Ui, lang: &str, source: &str) {
                             },
                         );
                     }
-                    ui.add(Label::new(text).extend().selectable(true));
+                    let label = Label::new(text).selectable(true);
+                    ui.add(if wrapped {
+                        label.wrap()
+                    } else {
+                        label.extend()
+                    });
                 });
         });
 }
 
 pub fn render(ui: &mut Ui, text: &str) -> Option<String> {
-    render_with_prose(ui, text, None)
+    render_with_prose(ui, text, None, None)
 }
 
 // Match the reply body without restyling tool results or other Markdown panels.
-pub(crate) fn render_reply(ui: &mut Ui, text: &str) -> Option<String> {
+#[cfg(test)]
+fn render_reply(ui: &mut Ui, text: &str) -> Option<String> {
+    render_reply_marked(
+        ui,
+        text,
+        Default::default(),
+        egui::Id::new("markdown-test-reply"),
+    )
+}
+
+fn reply_prose(ui: &Ui, text: &str) -> TextFormat {
     let style = ui.style();
     let mut font = egui::FontSelection::Default.resolve(style);
     if style.override_font_id.is_none()
@@ -230,20 +422,160 @@ pub(crate) fn render_reply(ui: &mut Ui, text: &str) -> Option<String> {
             font = face;
         }
     }
-    let prose = TextFormat {
+    TextFormat {
         color: ink().gamma_multiply(0.9),
         line_height: Some(font.size * 1.625),
         font_id: font,
         ..Default::default()
-    };
-    render_with_prose(ui, text, Some(&prose))
+    }
 }
 
-fn render_with_prose(ui: &mut Ui, text: &str, prose: Option<&TextFormat>) -> Option<String> {
-    let options = Options::ENABLE_TABLES
+fn options() -> Options {
+    Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_GFM;
+        | Options::ENABLE_GFM
+}
+
+// Only the link label is part of the prose. Keep the same lower-case
+// schemes as the separate web-link buttons; never interpret local paths.
+fn web_link(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .and_then(|tail| tail.split(['/', '?', '#']).next())
+        .is_some_and(|host| !host.is_empty() && !host.contains(['@', '\\']))
+        && !url.contains(char::is_whitespace)
+}
+
+// Search and paint use the same one-paragraph event stream. Do not emit
+// widgets until the entire input qualifies: a late code span, for example,
+// sends the whole message back to the normal Markdown renderer.
+fn single_reply<'a>(source: &'a str, mut emit: impl FnMut(Event<'a>)) -> Option<Cow<'a, str>> {
+    if source.contains(['\r', '\n'])
+        || source.contains(":codex-file-citation")
+        || source.contains(":codex-followup")
+        || source.contains("::artifact-template")
+    {
+        return None;
+    }
+    let mut events = Parser::new_ext(source, options()).into_offset_iter();
+    if !matches!(events.next(), Some((Event::Start(Tag::Paragraph), _))) {
+        return None;
+    }
+    let mut rest = source;
+    let mut visible = None;
+    let mut link_label = None;
+    while let Some((event, range)) = events.next() {
+        // Plain text, including split punctuation, can borrow the source.
+        if matches!(event, Event::Start(_)) && visible.is_none() {
+            visible = Some(source[..source.len() - rest.len()].to_owned());
+        }
+        match &event {
+            Event::Text(span) => {
+                rest = rest.strip_prefix(span.as_ref())?;
+                if let Some(text) = &mut visible {
+                    text.push_str(span);
+                }
+                if let Some(label) = &mut link_label {
+                    *label |= !span.trim().is_empty();
+                }
+            }
+            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => {
+                rest = rest
+                    .strip_prefix("**")
+                    .or_else(|| rest.strip_prefix("__"))?;
+            }
+            Event::Start(Tag::Link {
+                link_type: LinkType::Inline,
+                dest_url,
+                ..
+            }) if link_label.is_none() && web_link(dest_url) => {
+                rest = rest.strip_prefix('[')?;
+                link_label = Some(false);
+            }
+            Event::End(TagEnd::Link) if link_label.take()? && rest.starts_with("](") => {
+                // Skip the parser's complete destination and optional title.
+                rest = source.get(range.end..)?;
+            }
+            Event::End(TagEnd::Paragraph) if rest.is_empty() && events.next().is_none() => {
+                return Some(visible.map_or(Cow::Borrowed(source), Cow::Owned));
+            }
+            _ => return None,
+        }
+        emit(event);
+    }
+    None
+}
+
+pub(crate) fn reply_text(source: &str) -> Option<Cow<'_, str>> {
+    single_reply(source, |_| {})
+}
+
+pub(crate) fn render_reply_marked(
+    ui: &mut Ui,
+    source: &str,
+    mark: crate::commands::find::Mark<'_>,
+    code_owner: egui::Id,
+) -> Option<String> {
+    let prose = reply_prose(ui, source);
+    if !mark.active() {
+        return render_with_prose(ui, source, Some(&prose), Some(code_owner));
+    }
+    let mut block = Block::default();
+    let Some(visible) = single_reply(source, |event| match event {
+        Event::Text(span) => block.prose(&span, Some(&prose)),
+        Event::Start(Tag::Strong) => block.strong = true,
+        Event::End(TagEnd::Strong) => block.strong = false,
+        Event::Start(Tag::Link { dest_url, .. }) => block.url = Some(dest_url.into_string()),
+        Event::End(TagEnd::Link) => block.finish_link(),
+        _ => {}
+    }) else {
+        return render_with_prose(ui, source, Some(&prose), Some(code_owner));
+    };
+
+    // egui 0.33.3 Label::ui for a selectable, wrapping, non-interactive
+    // label. Allocate once, then pass the very same galley and response to
+    // native selection. The active row may still be entirely off screen.
+    let (pos, galley, mut response) = Label::new(std::mem::take(&mut block.job))
+        .selectable(true)
+        .wrap()
+        .layout_in_ui(ui);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+    });
+    if !galley.elided && galley.text() == visible.as_ref() {
+        mark.paint(ui, pos, &galley);
+    }
+    if ui.is_rect_visible(response.rect) {
+        if galley.elided {
+            response = response.on_hover_text(LayoutJob {
+                sections: galley.job.sections.clone(),
+                text: galley.job.text.clone(),
+                ..Default::default()
+            });
+        }
+        let color = ui.visuals().text_color();
+        let underline = if response.has_focus() || response.highlighted() {
+            Stroke::new(1_f32, color)
+        } else {
+            Stroke::NONE
+        };
+        egui::text_selection::LabelSelectionState::label_text_selection(
+            ui, &response, pos, galley, color, underline,
+        );
+    }
+    block.show_links(ui);
+    block.selected
+}
+
+fn render_with_prose(
+    ui: &mut Ui,
+    text: &str,
+    prose: Option<&TextFormat>,
+    code_owner: Option<egui::Id>,
+) -> Option<String> {
+    let mut block_index = 0_usize;
+    let options = options();
     let mut b = Block::default();
     let mut source = String::new();
     let mut lang = None;
@@ -308,7 +640,13 @@ fn render_with_prose(ui: &mut Ui, text: &str, prose: Option<&TextFormat>) -> Opt
                     b.strong = false;
                 }
                 TagEnd::CodeBlock => {
-                    code(ui, lang.take().as_deref().unwrap_or_default(), &source);
+                    code_block(
+                        ui,
+                        lang.take().as_deref().unwrap_or_default(),
+                        &source,
+                        code_owner.map(|owner| owner.with(block_index)),
+                    );
+                    block_index += 1;
                     source.clear();
                 }
                 TagEnd::Item | TagEnd::Paragraph | TagEnd::HtmlBlock => b.flush(ui),
@@ -323,11 +661,7 @@ fn render_with_prose(ui: &mut Ui, text: &str, prose: Option<&TextFormat>) -> Opt
                     b.flush(ui);
                     b.quote = b.quote.saturating_sub(1);
                 }
-                TagEnd::Image | TagEnd::Link => {
-                    if let Some(url) = b.url.take() {
-                        b.links.push(url);
-                    }
-                }
+                TagEnd::Image | TagEnd::Link => b.finish_link(),
                 TagEnd::TableCell => {
                     if let Some(row) = b.table.last_mut() {
                         row.push(std::mem::take(&mut b.job));

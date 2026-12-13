@@ -79,3 +79,101 @@ fn separate_markdown_styles_keep_their_original_formats() {
     }
     assert_eq!(marked(render_reply), original);
 }
+
+#[test]
+fn unchanged_plain_paragraphs_borrow_the_source() {
+    for source in [
+        "A single line that can wrap naturally.",
+        "한글 🙂 e\u{301} İς ‘quoted’",
+        "left [literal] and _unterminated",
+        "1 + 2 < 4 & 4 > 0",
+    ] {
+        assert!(matches!(reply_text(source), Some(Cow::Borrowed(text)) if text == source));
+    }
+}
+
+#[test]
+fn one_paragraph_indexes_only_its_shown_body() {
+    for (source, shown) in [
+        ("**bold**", "bold"),
+        (
+            "prefix __강조__ 사이 [🙂](https://a.invalid/secret) 끝",
+            "prefix 강조 사이 🙂 끝",
+        ),
+        (
+            "a **b** [c](http://a.invalid/hidden \"tooltip\") d",
+            "a b c d",
+        ),
+        (
+            "[A **B**](https://a.invalid/a_(b)) and **[C](https://b.invalid/?hidden)**",
+            "A B and C",
+        ),
+        ("[x](http://a.invalid)[x](http://b.invalid) **x**", "xx x"),
+    ] {
+        assert_eq!(reply_text(source).as_deref(), Some(shown), "{source:?}");
+        let ctx = Context::default();
+        let frame = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(render_reply(ui, source).is_none());
+            });
+        });
+        assert!(frame.platform_output.commands.is_empty());
+        // The first text galley is the whole paragraph. Any URL actions
+        // follow it as separate widgets, not more matches in that paragraph.
+        let body = frame
+            .shapes
+            .into_iter()
+            .find_map(|shape| match shape.shape {
+                Shape::Text(text) => Some(text.galley),
+                _ => None,
+            });
+        assert_eq!(body.unwrap().text(), shown);
+    }
+}
+
+#[test]
+fn unsupported_or_late_markup_keeps_the_regular_renderer() {
+    for source in [
+        "",
+        "    ",
+        " leading",
+        "trailing ",
+        "trailing\n",
+        "soft\nbreak",
+        "hard  \nbreak",
+        "first\n\nsecond",
+        "A &amp; B",
+        r"a\*b",
+        "[Note](notes.md)",
+        "![image](notes.md)",
+        "<b>inline</b>",
+        "# Heading",
+        "> Quote",
+        "- Item",
+        "*italic*",
+        "~~strike~~",
+        "`code`",
+        "~~~\nblock\n~~~",
+        "a | b\n--|--\nc | d",
+        "<http://a.invalid>",
+        "[ref][1]\n\n[1]: https://a.invalid",
+        "[](__local__)",
+        "[a](https://)",
+        "[](https://a.invalid)",
+        "[  ](http://a.invalid)",
+        "[label](t3-context://item)",
+        "[mail](mailto:a@example.invalid)",
+        "[local](file:///demo.md)",
+        "[user](https://user@a.invalid/demo)",
+        "[link](https:///empty)",
+        "![image](https://a.invalid)",
+        "[**bold**](https://a.invalid) then `code`",
+        "[ok](https://a.invalid) and [file](local.md)",
+        "[ok](https://a.invalid) and\n\n**second**",
+        "**visible** :codex-followup[go]{prompt=\"hidden\"}",
+        ":codex-file-citation[path]{path=\"a.md\"}",
+        "::artifact-template{displayName=\"draft\"}",
+    ] {
+        assert!(reply_text(source).is_none(), "{source:?}");
+    }
+}

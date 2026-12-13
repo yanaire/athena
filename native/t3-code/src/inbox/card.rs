@@ -89,6 +89,7 @@ impl<'a> Layout<'a> {
         let env = &config["environment"];
         let id = s(env, "environmentId");
         if !self.local || id.trim().is_empty() || self.scope.is_some_and(|e| e != id) {
+            self.local = false;
             return self;
         }
         (self.environment, self.portable) = environment(config);
@@ -127,6 +128,7 @@ impl<'a> Layout<'a> {
 
 pub(super) struct Details<'a> {
     pub project: &'a str,
+    project_pin: bool,
     pub description: String,
     pub links: String,
     top: String,
@@ -211,6 +213,11 @@ impl<'a> Details<'a> {
             .join("\n");
         Self {
             project: layout.project,
+            project_pin: layout.local
+                && !layout.search
+                && t["archivedAt"].is_null()
+                && !s(t, "pinnedAt").trim().is_empty()
+                && !awareness::settled(t),
             description,
             top: if status { notice } else { relative },
             status,
@@ -220,6 +227,28 @@ impl<'a> Details<'a> {
             provider: layout.provider,
         }
     }
+}
+
+// One painted indicator, not a second target or an unpin action.
+fn pin(p: &egui::Painter, center: egui::Pos2) {
+    let p = p.with_clip_rect(Rect::from_center_size(center, vec2(12., 12.)));
+    if !p.clip_rect().is_positive() {
+        return;
+    }
+    let at = |x, y| center + vec2(x, y);
+    let pen = Stroke::new(1.15_f32, muted().gamma_multiply(0.65));
+    p.add(egui::Shape::closed_line(
+        vec![
+            at(-3., -4.5),
+            at(3., -4.5),
+            at(2., -1.),
+            at(4., 1.5),
+            at(-4., 1.5),
+            at(-2., -1.),
+        ],
+        pen,
+    ));
+    p.line_segment([at(0., 1.5), at(0., 5.)], pen);
 }
 
 pub(super) fn show(
@@ -239,13 +268,19 @@ pub(super) fn show(
     // The 78 pt expanded row starts every 83 pt, including the separator gap.
     ui.add_space((5. - ui.spacing().item_spacing.y).max(0.));
     let r = ui.interact(rect, row.id, Sense::click());
+    let pinned = card.project_pin && ic == Icon::Pin;
     r.widget_info(|| {
-        WidgetInfo::selected(
+        let mut info = WidgetInfo::selected(
             WidgetType::SelectableLabel,
             r.enabled(),
             active,
             row.description,
-        )
+        );
+        if pinned && let Some(label) = &mut info.label {
+            label.push('\n');
+            label.push_str(tr("Pinned", "고정됨"));
+        }
+        info
     });
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
@@ -281,7 +316,7 @@ pub(super) fn show(
     let at = header.left_center() + vec2(8., 0.);
     if ic == Icon::Chat {
         chrome::paint::monogram(&p, at, card.project, 16.);
-    } else {
+    } else if !pinned {
         icon(ui, at, ic, muted());
     }
     // A 1pt inset at either edge keeps the small Inter labels inside the card gutter.
@@ -295,6 +330,22 @@ pub(super) fn show(
     if let Some(color) = row.dot {
         p.circle_filled(header.right_center() - vec2(3.5, 0.), 3.5, color);
         header.max.x -= 13.;
+    }
+    // Reserve the status and unread dot first. If even the pin won't
+    // fit beside the project mark, keep the original single pin instead.
+    if pinned {
+        if header.width() >= 12. {
+            if p.clip_rect()
+                .intersects(Rect::from_center_size(at, vec2(16., 16.)))
+            {
+                chrome::paint::monogram(&p, at, card.project, 16.);
+            }
+            let center = at + vec2(20., 0.);
+            pin(&p, center);
+            header.min.x = center.x + 12.; // half the mark, then the 6 pt gap
+        } else {
+            icon(ui, at, ic, muted());
+        }
     }
     line(&p, header, card.project, Face::Small(false), label, false);
     line(
@@ -458,6 +509,30 @@ mod tests {
             let (_, env, mark, _) = details(&config, &shell);
             assert_eq!(env, "Studio");
             assert_eq!(mark, None);
+        }
+    }
+
+    #[test]
+    fn project_pin_is_only_for_live_non_search_cards_with_a_resolved_project() {
+        let config = json!({"environment":{"environmentId":"here"}});
+        let shell = json!({"projects":[{"id":"p","title":"Study"}]});
+        let row = json!({"projectId":"p","pinnedAt":"now"});
+        let pair = |t: &Value, search| {
+            let layout = Layout::new(&shell, t, 0, search).with_config(&config, t);
+            Details::new(t, layout, "", Timing::Activity).project_pin
+        };
+        assert!(pair(&row, false));
+        assert!(!pair(&row, true));
+        for (key, value) in [
+            ("environmentId", "other"),
+            ("projectId", "missing"),
+            ("pinnedAt", " "),
+            ("settledOverride", "settled"),
+            ("archivedAt", "then"),
+        ] {
+            let mut t = row.clone();
+            t[key] = json!(value);
+            assert!(!pair(&t, false));
         }
     }
 

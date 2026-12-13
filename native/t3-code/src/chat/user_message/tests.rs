@@ -87,7 +87,7 @@ fn render(
             egui::CentralPanel::default()
                 .frame(Frame::NONE)
                 .show(ctx, |ui| {
-                    clicked = bubble(ui, item, editable, visit);
+                    clicked = bubble(ui, item, editable, visit, Default::default());
                 });
         },
     );

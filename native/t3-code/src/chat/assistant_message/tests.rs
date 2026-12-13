@@ -77,10 +77,22 @@ fn draw(
                     ui.set_width(ui.available_width());
                     row = ui
                         .push_id(s(msg, "id"), |ui| {
-                            actions = show(ui, msg, &[], copy, reading, true, |ui| {
-                                opacity = ui.painter().opacity();
-                                ui.label("Codex");
-                            });
+                            actions = show(
+                                ui,
+                                msg,
+                                &[],
+                                Decor {
+                                    copy,
+                                    mark: Default::default(),
+                                    code_owner: egui::Id::new("reply-code-fixture"),
+                                },
+                                reading,
+                                true,
+                                |ui| {
+                                    opacity = ui.painter().opacity();
+                                    ui.label("Codex");
+                                },
+                            );
                         })
                         .response
                         .rect;

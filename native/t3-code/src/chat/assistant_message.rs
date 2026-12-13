@@ -39,11 +39,21 @@ pub(super) fn engaged(ui: &Ui, area: egui::Rect) -> bool {
         .is_some_and(|r| r.layer_id == ui.layer_id() && area.contains(r.rect.center()))
 }
 
+pub(super) struct Decor<'a> {
+    pub(super) copy: Option<egui::Id>,
+    pub(super) mark: crate::commands::find::Mark<'a>,
+    pub(super) code_owner: egui::Id,
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     item: &Value,
     items: &[Value],
-    copy: Option<egui::Id>,
+    Decor {
+        copy,
+        mark,
+        code_owner,
+    }: Decor<'_>,
     reading: Option<bool>,
     side_allowed: bool,
     provider: impl FnOnce(&mut Ui),
@@ -64,7 +74,7 @@ pub(super) fn show(
                 actions.file = if original.trim().is_empty() {
                     crate::markdown::render(ui, message)
                 } else {
-                    crate::markdown::render_reply(ui, message)
+                    crate::markdown::render_reply_marked(ui, message, mark, code_owner)
                 };
             }
             let visible = !finished

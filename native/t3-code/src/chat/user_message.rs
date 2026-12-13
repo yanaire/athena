@@ -1,6 +1,7 @@
 //! Own, plain turns use a content-sized bubble, as in TimelineUserMessageRow.
 //! Keep the existing status, attribution and file controls on rich rows.
 use super::*;
+use crate::commands::find::Mark;
 
 mod copy;
 mod fold;
@@ -30,7 +31,13 @@ fn hangul_prose(text: &str) -> bool {
         .all(|ch| matches!(ch, '가'..='힣' | ' ' | '\n' | '.' | ',' | '!' | '?'))
 }
 
-pub(super) fn bubble(ui: &mut Ui, item: &Value, editable: bool, visit: Visit<'_>) -> bool {
+pub(super) fn bubble(
+    ui: &mut Ui,
+    item: &Value,
+    editable: bool,
+    visit: Visit<'_>,
+    mark: Mark<'_>,
+) -> bool {
     let text = s(item, "text");
     let previous = ui.response().rect;
     ui.with_layout(Layout::top_down(Align::RIGHT), |ui| {
@@ -105,7 +112,14 @@ pub(super) fn bubble(ui: &mut Ui, item: &Value, editable: bool, visit: Visit<'_>
             })
             .map(|id| id.with(visit.environment));
         bubble.show(ui, |ui| {
-            fold::show(ui, body, soft_wrapped.then_some(width), owner, visit.reveal);
+            fold::show(
+                ui,
+                body,
+                soft_wrapped.then_some(width),
+                owner,
+                visit.reveal,
+                mark,
+            );
         });
 
         // Keep the keyboard target in the layout even when its toolbar is at rest.

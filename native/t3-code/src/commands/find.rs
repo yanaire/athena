@@ -1,6 +1,9 @@
 //! Navigation belongs to the focused find field, never to a global Enter.
-use super::{Commands, Context, Key, Modifiers, Ui, Value, caption, rows, s, tr};
+mod bar;
+mod marks;
+use super::{Commands, Context, Key, Modifiers, Ui, Value, s};
 use egui::{Event, Id};
+pub(crate) use marks::Mark;
 
 // A find request lasts for one timeline pass. Keep it separate from
 // explicitly assigned scroll_to destinations, which may wait for a row.
@@ -17,6 +20,7 @@ pub(super) struct Visit {
 pub(super) struct Jump {
     visit: Visit,
     row: String,
+    occurrence: usize,
     pass: u64,
 }
 
@@ -30,6 +34,18 @@ impl super::App {
             clock: self.jobs.provider_clock(),
             archived: self.archived,
         }
+    }
+
+    pub(crate) fn timeline_matches<'a>(&self, detail: &'a Value) -> marks::Results<'a> {
+        if self.commands.find
+            && let Some(session) = &self.commands.find_session
+        {
+            let visit = self.find_visit();
+            if session.owns(&visit) {
+                return visit.results(detail, &self.commands.find_query);
+            }
+        }
+        marks::Results::default()
     }
 
     pub(crate) fn prepare_find_jump(&mut self, ctx: &Context) -> bool {
@@ -83,44 +99,6 @@ impl Visit {
                 .get("environmentId")
                 .is_none_or(|v| v == &self.environment)
     }
-
-    fn matches<'a>(&self, detail: &'a Value, query: &str) -> Vec<&'a str> {
-        let thread = &detail["thread"];
-        let query = term(query);
-        if query.is_empty()
-            || self.thread.trim().is_empty()
-            || self.project.trim().is_empty()
-            || self.environment.trim().is_empty()
-            || thread["id"] != self.thread
-            || thread["projectId"] != self.project
-            || !self.owns(detail)
-            || !self.owns(thread)
-        {
-            return Vec::new();
-        }
-        let query = folded(query);
-        let rows = rows(detail, "turnItems");
-        // Count even non-matching siblings: an ID also found on an earlier
-        // non-matching row would make scroll_to_me target the wrong row.
-        let mut unique = std::collections::HashMap::new();
-        for item in rows {
-            unique
-                .entry(s(item, "id"))
-                .and_modify(|one| *one = false)
-                .or_insert(true);
-        }
-        rows.iter()
-            .filter_map(|item| {
-                let id = s(item, "id");
-                (!id.trim().is_empty()
-                    && unique.get(id) == Some(&true)
-                    && self.owns(item)
-                    && !crate::chat::hidden_queued_turn(detail, item)
-                    && folded(s(item, "text")).contains(&query))
-                .then_some(id)
-            })
-            .collect()
-    }
 }
 
 impl Commands {
@@ -131,8 +109,9 @@ impl Commands {
             && jump.pass.checked_add(1) == Some(pass)
             && jump.visit == visit
             && visit
-                .matches(detail, &self.find_query)
-                .contains(&jump.row.as_str())
+                .results(detail, &self.find_query)
+                .target(self.find_index)
+                == Some((jump.row.as_str(), jump.occurrence))
         {
             self.scroll_to = Some(jump.row);
         }
@@ -195,6 +174,7 @@ pub(super) struct Session {
     visit: Visit,
     editor: Id,
     refocus: bool,
+    lane: Option<egui::Rect>,
 }
 
 impl Session {
@@ -220,6 +200,7 @@ impl Commands {
             visit,
             editor: Id::new(("thread-find-input", ctx.cumulative_pass_nr())),
             refocus: true,
+            lane: None,
         });
     }
 
@@ -235,6 +216,12 @@ impl Commands {
             }
             ctx.memory_mut(|m| m.surrender_focus(field));
             ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(field));
+        }
+    }
+
+    pub(crate) fn place_find(&mut self, ui: &Ui, lane: egui::Rect) {
+        if let Some(session) = &mut self.find_session {
+            session.lane = Some(lane.intersect(ui.clip_rect()));
         }
     }
 
@@ -261,66 +248,91 @@ impl Commands {
             && ctx.input(|i| i.focused);
         let mut owns_escape = false;
         let mut visible = true;
-        egui::Window::new(tr("Find in thread", "대화에서 찾기"))
-            .id(Id::new("대화에서 찾기"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-20., 66.))
-            .open(&mut visible)
-            .collapsible(false)
-            .resizable(false)
+        let lane = session.lane.take().unwrap_or_else(|| {
+            let mut area = ctx.content_rect();
+            area.min.y += 52.;
+            area
+        });
+        let size = egui::vec2((lane.width() - 24.).clamp(176., 280.), 36.);
+        let anchor = lane.right_top() + egui::vec2(-12. - size.x, 12.);
+        egui::Area::new(editor.with("find-bar"))
+            .fixed_pos(anchor)
+            .default_size(size)
+            .order(egui::Order::Middle)
+            .movable(false)
+            .fade_in(false)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let intent = if keys { step(ui, editor) } else { None };
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut self.find_query)
-                            .id(editor)
-                            .hint_text(tr("Search text", "검색어")),
-                    );
-                    debug_assert_eq!(editor, field.id);
-                    // Escape may have cleared the focused widget at the start of this pass.
-                    owns_escape = ui.memory(|m| m.had_focus_last_frame(field.id));
-                    if refocus {
-                        field.request_focus();
+                ui.set_min_size(size);
+                ui.set_max_size(size);
+                let frame = egui::Rect::from_min_size(ui.min_rect().min, size);
+                let rounding = egui::CornerRadius::same(12);
+                let shadow = egui::epaint::Shadow {
+                    offset: [0, 3],
+                    blur: 12,
+                    spread: 0,
+                    color: egui::Color32::from_black_alpha(if ui.visuals().dark_mode {
+                        70
+                    } else {
+                        30
+                    }),
+                };
+                ui.painter().add(shadow.as_shape(frame, rounding));
+                ui.painter().rect(
+                    frame,
+                    rounding,
+                    crate::theme::surface(),
+                    egui::Stroke::new(1.0_f32, crate::theme::border()),
+                    egui::StrokeKind::Inside,
+                );
+                let intent = if keys { step(ui, editor) } else { None };
+                let (field, bar) = bar::field(ui, editor, &mut self.find_query);
+                debug_assert_eq!(editor, field.id);
+                owns_escape = ui.memory(|m| m.had_focus_last_frame(field.id));
+                if refocus {
+                    field.request_focus();
+                }
+                if field.changed() {
+                    self.find_index = 0;
+                }
+                let items = visit.results(detail, &self.find_query);
+                let buttons = bar.controls(ui, items.len());
+                owns_escape |= ui.memory(|m| {
+                    m.had_focus_last_frame(buttons.previous.id)
+                        || m.had_focus_last_frame(buttons.next.id)
+                        || m.had_focus_last_frame(buttons.close.id)
+                });
+                let clicked = |button: &egui::Response| {
+                    if keys {
+                        button.clicked()
+                    } else {
+                        button.clicked_by(egui::PointerButton::Primary)
                     }
-                    if field.changed() {
-                        self.find_index = 0;
-                    }
-                    let items = visit.matches(detail, &self.find_query);
-                    if items.is_empty() {
-                        caption(ui, "0 / 0");
-                        return;
-                    }
-                    let previous = ui.small_button(tr("Previous", "이전"));
-                    let next = ui.small_button(tr("Next", "다음"));
-                    owns_escape |= ui.memory(|m| {
-                        m.had_focus_last_frame(previous.id) || m.had_focus_last_frame(next.id)
-                    });
+                };
+                if clicked(&buttons.close) {
+                    visible = false;
+                }
+                if visible && !items.is_empty() {
                     let mut navigate = field.changed();
-                    let clicked = |button: &egui::Response| {
-                        if keys {
-                            button.clicked()
-                        } else {
-                            button.clicked_by(egui::PointerButton::Primary)
-                        }
-                    };
-                    if clicked(&previous) || intent == Some(Step::Previous) {
+                    if clicked(&buttons.previous) || intent == Some(Step::Previous) {
                         self.find_index = (self.find_index + items.len() - 1) % items.len();
                         navigate = true;
-                    } else if clicked(&next) || intent == Some(Step::Next) {
+                    } else if clicked(&buttons.next) || intent == Some(Step::Next) {
                         self.find_index = (self.find_index + 1) % items.len();
                         navigate = true;
                         field.request_focus();
                     }
                     self.find_index = self.find_index.min(items.len() - 1);
-                    caption(ui, &format!("{} / {}", self.find_index + 1, items.len()));
-                    if navigate {
+                    if navigate && let Some((row, occurrence)) = items.target(self.find_index) {
                         self.find_jump = Some(Jump {
                             visit: visit.clone(),
-                            row: items[self.find_index].to_owned(),
+                            row: row.to_owned(),
+                            occurrence,
                             pass: ctx.cumulative_pass_nr(),
                         });
                         ctx.request_repaint();
                     }
-                });
+                }
+                buttons.count(ui, !term(&self.find_query).is_empty(), self.find_index);
             });
         if !visible || (keys && owns_escape && ctx.input(|i| i.key_pressed(Key::Escape))) {
             self.close_find(ctx);

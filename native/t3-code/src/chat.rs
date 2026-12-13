@@ -213,6 +213,16 @@ impl App {
     }
 }
 
+// For a single, unsplit label, navigation and paint share the same visible
+// text. Don't search the destination of a link as if it were part of the label.
+pub(crate) fn visible_find_text(item: &Value) -> Option<std::borrow::Cow<'_, str>> {
+    match s(item, "type") {
+        "user_message" if user_message::plain(item) => Some(s(item, "text").into()),
+        "assistant_message" => crate::markdown::reply_text(s(item, "text")),
+        _ => None,
+    }
+}
+
 // Shared with Find: queued input belongs to the queue editor until its
 // run ends, so there is no corresponding row to scroll to in this pass.
 pub(crate) fn hidden_queued_turn(detail: &Value, item: &Value) -> bool {
@@ -232,6 +242,7 @@ impl App {
             return;
         }
         let lane = ui.available_rect_before_wrap();
+        self.commands.place_find(ui, lane);
         let rect = if self.tools.inline_outputs(ui.ctx(), self.commands.maximized)
             && (360.0..435.0).contains(&lane.width())
         {
@@ -333,7 +344,8 @@ impl App {
         let mut speak = None;
         // Suspend following for the one frame that consumes a find request.
         // Otherwise the bottom anchor can undo centering a matching reply.
-        let reveal = self.prepare_find_jump(ui.ctx())
+        let from_find = self.prepare_find_jump(ui.ctx());
+        let reveal = from_find
             || self.commands.scroll_to.as_deref().is_some_and(|id| {
                 rows(&self.detail, "turnItems").iter().any(|item| {
                     item["id"] == id && item["type"] == "user_message" && user_message::plain(item)
@@ -353,11 +365,15 @@ impl App {
             || self.outputs_sheet_layout(ui.ctx());
         let scroll = timeline_end::messages(&self.thread, reveal).show(ui,|ui|{
                 ui.set_width(ui.available_width());
-                ui.add_space(24.);
+                // Keep the first row below the find bar, including at offset zero.
+                ui.add_space(if self.commands.find { 60. } else { 24. });
                 self.inherited_history(ui);
-                for (item,copy) in rows(&self.detail,"turnItems").iter().zip(copy_targets){
+                let found=self.timeline_matches(&self.detail);
+                for (slot,(item,copy)) in rows(&self.detail,"turnItems").iter().zip(copy_targets).enumerate(){
                     let kind=s(item,"type");
                     if hidden_queued_turn(&self.detail,item){continue;}
+                    let bounds=std::cell::Cell::new(None);
+                    let mark=found.mark(slot,self.commands.find_index,from_find,&bounds);
                     let rendered=ui.push_id(s(item,"id"),|ui|match kind{
                         "user_message" if user_message::plain(item)=>{
                             let visit=user_message::Visit{
@@ -366,7 +382,7 @@ impl App {
                                 generation:self.generation,
                                 reveal:self.commands.scroll_to.as_deref()==Some(s(item,"id")),
                             };
-                            if user_message::bubble(ui,item,can_rewind,visit){
+                            if user_message::bubble(ui,item,can_rewind,visit,mark){
                                 rewind=Some(item.clone());
                             }
                             ui.add_space(10.);
@@ -399,7 +415,14 @@ impl App {
                             let reading=(self.settings.prefs.voice.speaker!="off"&&item["streaming"]!=true)
                                 .then(||self.reading(s(item,"id")));
                             let reply=assistant_message::show(
-                                ui,item,rows(&self.detail,"turnItems"),copy,reading,
+                                ui,item,rows(&self.detail,"turnItems"),assistant_message::Decor{
+                                    copy,mark,
+                                    code_owner:egui::Id::new((
+                                        "reply-code",self.generation,
+                                        s(&self.config["environment"],"environmentId"),
+                                        &self.project,&self.thread,s(item,"id"),s(item,"messageId")
+                                    )),
+                                },reading,
                                 self.detail["thread"]["lineage"]["sideChat"]!=true,
                                 |ui|self.provider_label(ui,item),
                             );
@@ -524,7 +547,16 @@ impl App {
                         _=>{if let Some(text)=item["text"].as_str().or(item["title"].as_str()){ui.label(text);}}
                     });
                     if self.commands.scroll_to.as_deref()==Some(s(item,"id")){
-                        rendered.response.scroll_to_me(Some(Align::Center));self.commands.scroll_to=None;
+                        if from_find && let Some(rect)=bounds.get() {
+                            // The one-line find bar covers the top edge of the lane.
+                            let viewport=ui.clip_rect();
+                            if rect.top()<viewport.top()+52. || rect.bottom()>viewport.bottom(){
+                                ui.scroll_to_rect(rect, Some(Align::Center));
+                            }
+                        } else {
+                            rendered.response.scroll_to_me(Some(Align::Center));
+                        }
+                        self.commands.scroll_to=None;
                     }
                 }
                 ui.add_space(8.);

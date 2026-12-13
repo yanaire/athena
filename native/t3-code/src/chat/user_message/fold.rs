@@ -6,13 +6,31 @@ use std::sync::Arc;
 
 const PREVIEW: f32 = 11. * 16.;
 
-fn label(ui: &mut Ui, body: Arc<Galley>, width: Option<f32>) -> Response {
+fn label(ui: &mut Ui, body: Arc<Galley>, width: Option<f32>, mark: Mark<'_>) -> Response {
+    let draw = |ui: &mut Ui| {
+        if !mark.active() {
+            return ui.label(body);
+        }
+        let mark = mark.background(ui);
+        let response = ui.label(body.clone());
+        // Match Label::layout_in_ui for a precomputed Galley: justified
+        // responses can be wider than the selectable text itself.
+        let rect = ui
+            .layout()
+            .align_size_within_rect(body.size(), response.rect);
+        let pos = match body.job.halign {
+            Align::LEFT => rect.left_top(),
+            Align::Center => rect.center_top(),
+            Align::RIGHT => rect.right_top(),
+        };
+        mark.paint(ui, pos, &body);
+        response
+    };
     if let Some(width) = width {
         ui.set_min_width(width);
-        ui.with_layout(Layout::top_down(Align::LEFT), |ui| ui.label(body))
-            .inner
+        ui.with_layout(Layout::top_down(Align::LEFT), draw).inner
     } else {
-        ui.label(body)
+        draw(ui)
     }
 }
 
@@ -59,26 +77,33 @@ pub(super) fn show(
     width: Option<f32>,
     owner: Option<Id>,
     reveal: bool,
+    mark: Mark<'_>,
 ) {
     let slot = ui.id().with("expanded-own-prompt");
     let Some(owner) = owner.filter(|_| body.size().y >= 2. * PREVIEW) else {
-        label(ui, body, width);
+        label(ui, body, width, mark);
         return;
     };
     let key = owner.with(body.text());
-    let expanded = reveal || ui.data(|d| d.get_temp::<Id>(slot) == Some(key));
+    let was_expanded = ui.data(|d| d.get_temp::<Id>(slot) == Some(key));
+    let short = (!was_expanded).then(|| preview(ui, &body)).flatten();
+    let expanded = was_expanded
+        || (reveal
+            && !short
+                .as_ref()
+                .is_some_and(|g| mark.covered_by_preview(g.text())));
     // Separate selection and button IDs across edits, visits and modes.
     let response = ui
         .push_id((key, expanded), |ui| {
             if expanded {
-                label(ui, body, width);
-            } else if let Some(short) = preview(ui, &body) {
+                label(ui, body, width, mark);
+            } else if let Some(short) = short {
                 ui.set_min_width(body.size().x);
-                let shown = label(ui, short, width);
+                let shown = label(ui, short, width, mark);
                 fade(ui, shown.rect);
                 ui.add_space(PREVIEW - shown.rect.height());
             } else {
-                label(ui, body, width);
+                label(ui, body, width, mark);
                 return None;
             }
             let hint = if expanded {

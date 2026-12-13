@@ -118,7 +118,7 @@ fn same_field_wraps_both_ways_and_escape_only_dismisses_its_own_window() {
     for language in [Language::English, Language::Korean] {
         activate(language);
         assert_eq!(f.enter(Modifiers::SHIFT).as_deref(), Some("c"));
-        assert!(f.drawn.iter().any(|(text, _)| text == "3 / 3"));
+        assert!(f.drawn.iter().any(|(text, _)| text == "3/3"));
         assert_eq!(f.enter(Modifiers::NONE).as_deref(), Some("a"));
         assert_eq!(f.focused(), Some(f.editor));
         assert_eq!(f.state.find_query, "match");
@@ -302,8 +302,13 @@ fn korean_commit_confirm_does_not_step_or_close_and_next_enter_still_works() {
 #[test]
 fn old_clicks_work_and_blocked_keyboard_buttons_do_not_react() {
     let mut f = Frame::new();
-    for (label, tid) in [(tr("Previous", "이전"), "c"), (tr("Next", "다음"), "a")] {
-        let pos = f.drawn.iter().find(|(name, _)| name == label).unwrap().1;
+    for (label, tid) in [("previous", "c"), ("next", "a")] {
+        let pos = f
+            .ctx
+            .read_response(f.editor.with(label))
+            .unwrap()
+            .rect
+            .center();
         for pressed in [true, false] {
             f.frame(vec![
                 Event::PointerMoved(pos),
@@ -341,7 +346,7 @@ fn repeat_and_empty_results_do_not_move_or_drop_the_field() {
     f.release(Key::Enter, Modifiers::NONE);
     f.state.find_query = "no matching text".into();
     assert_eq!(f.enter(Modifiers::NONE), None);
-    assert!(f.drawn.iter().any(|(text, _)| text == "0 / 0"));
+    assert!(f.drawn.iter().any(|(text, _)| text == "0/0"));
     assert_eq!(f.focused(), Some(f.editor));
 }
 
@@ -379,6 +384,7 @@ fn only_the_immediately_following_pass_may_jump_and_direct_scroll_takes_priority
     assert_eq!(pending.row, "b");
     let request = || Jump {
         row: pending.row.clone(),
+        occurrence: pending.occurrence,
         visit: pending.visit.clone(),
         pass: pending.pass,
     };
@@ -481,4 +487,94 @@ fn matching_ignores_case_and_keyboard_quote_variants_but_not_diacritics() {
         detail["turnItems"][0]["text"],
         "Don’t change “Alpha” or ‘베타’."
     );
+}
+
+fn plain_hits() -> Value {
+    json!({"thread":{"id":"test","projectId":"p"},
+    "turnItems":[
+     {"id":"a","createdBy":"user","type":"user_message","inputIntent":"turn_start","text":"aaaa\n한🍊İ음\n한🍊i음"},
+     {"id":"b","type":"assistant_message","text":"aa aa 🍊 ‘가’ ‘가’"},
+     {"id":"c","type":"assistant_message","text":"**aa** aa"},
+     {"id":"dup","type":"assistant_message","text":"aaaa 🍊"},
+     {"id":"dup","type":"assistant_message","text":"Other"}
+    ]})
+}
+
+#[test]
+fn non_overlapping_visible_occurrences_use_row_and_offset() {
+    let detail = plain_hits();
+    let matches = visit().results(&detail, "  aa   ");
+    assert_eq!(matches.len(), 6);
+    for (i, target) in [("a", 0), ("a", 1), ("b", 0), ("b", 1), ("c", 0), ("c", 1)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(matches.target(i), Some(target));
+    }
+    assert_eq!(matches.target(6), None);
+    assert_eq!(visit().results(&detail, "한🍊i음").len(), 2);
+    assert_eq!(visit().results(&detail, "'가'").target(1), Some(("b", 1)));
+    let bounds = std::cell::Cell::new(None);
+    // Only the active occurrence decides whether the fold is in the way.
+    let hits = visit().results(&detail, "한🍊i음");
+    assert!(
+        hits.mark(0, 0, true, &bounds)
+            .covered_by_preview("aaaa\n한🍊İ음")
+    );
+    assert!(
+        !hits
+            .mark(0, 1, true, &bounds)
+            .covered_by_preview("aaaa\n한🍊İ음")
+    );
+    assert!(
+        !hits
+            .mark(0, 0, true, &bounds)
+            .covered_by_preview("aaaa\n한🍊İ")
+    );
+    assert!(
+        !hits
+            .mark(0, 0, false, &bounds)
+            .covered_by_preview("aaaa\n한🍊İ음")
+    );
+    assert!(!hits.mark(3, 0, true, &bounds).active());
+}
+
+#[test]
+fn stale_occurrence_does_not_jump_to_a_different_match_in_the_same_row() {
+    let mut detail = plain_hits();
+    let request = || Jump {
+        visit: visit(),
+        row: "b".into(),
+        occurrence: 0,
+        pass: 8,
+    };
+    let mut state = Commands {
+        find: true,
+        find_query: "aa".into(),
+        find_index: 2,
+        find_jump: Some(request()),
+        ..Default::default()
+    };
+    state.claim_find_jump(9, &detail, visit());
+    assert_eq!(state.scroll_to.take().as_deref(), Some("b"));
+    detail["turnItems"][0]["text"] = json!("aa");
+    state.find_jump = Some(request());
+    state.claim_find_jump(9, &detail, visit());
+    assert!(state.scroll_to.is_none() && state.find_jump.is_none());
+}
+
+#[test]
+fn matching_crosses_inline_formatting_but_not_http_destinations() {
+    let mut detail = plain_hits();
+    detail["turnItems"][2]["text"] =
+        json!("한 **신호** [결과](https://example.invalid/hidden-path) 한 **신호 결과**");
+    let visits = visit();
+    let results = visits.results(&detail, "한 신호 결과");
+    assert_eq!(results.len(), 2);
+    assert_eq!(results.target(1), Some(("c", 1)));
+    for q in ["**", "https://", "hidden-path", "[결과]"] {
+        assert!(visits.results(&detail, q).is_empty());
+    }
+    detail["turnItems"][2]["text"] = json!("first line\n\nnext line");
+    assert_eq!(visits.results(&detail, "line").len(), 1);
 }
