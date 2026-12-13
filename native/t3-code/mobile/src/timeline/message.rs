@@ -45,6 +45,7 @@ pub struct Message<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bubble<'a> {
+    pub delivery: Option<super::Delivery>,
     pub role: Role<'a>,
     pub body: Body<'a>,
     pub attachments: bool,
@@ -104,7 +105,11 @@ impl<'a> Message<'a> {
     pub(super) fn is_compaction(self) -> bool {
         matches!(self.sender, Sender::User { .. })
             && !self.attachments
-            && matches!(self.content, Body::Text(text) if text.trim_matches(js_space).eq_ignore_ascii_case("/compact"))
+            && self.has_compaction_text()
+    }
+
+    pub(super) fn has_compaction_text(self) -> bool {
+        matches!(self.content, Body::Text(text) if text.trim_matches(js_space).eq_ignore_ascii_case("/compact"))
     }
 
     fn user_body(self, creator: Creator<'a>) -> (Role<'a>, Body<'a>) {
@@ -148,6 +153,7 @@ impl<'a> Message<'a> {
             }
         };
         Some(Bubble {
+            delivery: None,
             role,
             body,
             streaming,

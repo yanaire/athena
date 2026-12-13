@@ -22,7 +22,46 @@ fn correlated<'a>(rows: &'a [Value], items: &[Value], field: &str) -> Vec<&'a Va
         .filter(|row| row["id"].as_str().is_some_and(|id| data.contains(id)))
         .collect()
 }
+
+fn human_message(row: &Value) -> bool {
+    row["item"]["type"] == "user_message" && row["item"]["createdBy"] == "user"
+}
+
+fn human_turn(row: &Value) -> bool {
+    human_message(row)
+        && matches!(
+            row["item"]["inputIntent"].as_str(),
+            Some("turn_start" | "queued_turn")
+        )
+}
+
+// The app uses this hint to continue a single "Load earlier" click until a
+// human turn. A steer alone only asks for more if an earlier turn exists.
+fn needs_earlier_message(previous: &[Value], visible: &[Value]) -> bool {
+    if previous.is_empty() || visible.iter().any(human_turn) {
+        return false;
+    }
+    if visible.iter().any(human_message) {
+        previous.iter().any(human_turn)
+    } else {
+        previous.iter().any(human_message)
+    }
+}
+
 fn page(thread: &str, projection: &Projection, seq: i64, token: &str) -> Result<Value> {
+    // Preserve the existing guest, peer and targeted views.
+    page_with_hint(thread, projection, seq, token, |previous, _| {
+        previous.iter().any(human_message)
+    })
+}
+
+fn page_with_hint(
+    thread: &str,
+    projection: &Projection,
+    seq: i64,
+    token: &str,
+    hint: fn(&[Value], &[Value]) -> bool,
+) -> Result<Value> {
     let all = projection.rows("visibleTurnItems");
     let end = token
         .split('-')
@@ -38,10 +77,7 @@ fn page(thread: &str, projection: &Projection, seq: i64, token: &str) -> Result<
     let mut result = json!({"snapshotSequence":seq,"items":slice,"nextCursor":cursor(thread,all,start),"hasMoreHistory":start>0,
         "messages":correlated(projection.rows("messages"),slice,"messageId"),
         "subagents":correlated(projection.rows("subagents"),slice,"subagentId")});
-    if all[..start]
-        .iter()
-        .any(|row| row["item"]["type"] == "user_message" && row["item"]["createdBy"] == "user")
-    {
+    if hint(&all[..start], slice) {
         result["hasEarlierUserMessage"] = json!(true);
     }
     Ok(result)
@@ -49,6 +85,18 @@ fn page(thread: &str, projection: &Projection, seq: i64, token: &str) -> Result<
 impl Database {
     pub(crate) fn history_page(&self, thread: &str, token: &str) -> Result<Value> {
         self.read(|db| page(thread, &Projection::load(db, thread)?, sequence(db)?, token))
+    }
+
+    pub(crate) fn earlier_conversation_page(&self, thread: &str, token: &str) -> Result<Value> {
+        self.read(|db| {
+            page_with_hint(
+                thread,
+                &Projection::load(db, thread)?,
+                sequence(db)?,
+                token,
+                needs_earlier_message,
+            )
+        })
     }
 
     pub(crate) fn bounded(&self, thread: &str) -> Result<Value> {
@@ -109,6 +157,49 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_continuation_distinguishes_steers_from_human_turns() {
+        let message = |author: &str, intent: &str| {
+            json!({"item":{
+                "type":"user_message","createdBy":author,"inputIntent":intent
+            }})
+        };
+        let start = message("user", "turn_start");
+        let queued = message("user", "queued_turn");
+        let steer = message("user", "steer");
+        let promoted = message("user", "promoted_queued_to_steer");
+        let agent = message("agent", "turn_start");
+        let system = message("system", "queued_turn");
+        let reply = json!({"item":{"type":"assistant_message"}});
+        for (previous, current, expected) in [
+            (&start, &queued, false),
+            (&steer, &start, false),
+            (&start, &steer, true),
+            (&queued, &promoted, true),
+            (&steer, &promoted, false),
+            (&promoted, &steer, false),
+            (&steer, &reply, true),
+            (&start, &agent, true),
+            (&queued, &system, true),
+            (&agent, &system, false),
+            (&system, &reply, false),
+        ] {
+            assert_eq!(
+                needs_earlier_message(
+                    std::slice::from_ref(previous),
+                    std::slice::from_ref(current)
+                ),
+                expected,
+                "{previous} before {current}"
+            );
+        }
+        assert!(!needs_earlier_message(
+            std::slice::from_ref(&start),
+            &[steer, queued]
+        ));
+    }
+
     #[test]
     fn cursors_survive_appends_and_reject_foreign_or_stale_rows() {
         let rows = (0..209)

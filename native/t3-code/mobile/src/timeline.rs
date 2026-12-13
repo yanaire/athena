@@ -1,7 +1,9 @@
 //! Projection of an authorized foreground conversation. No outbox, links, tool payloads,
 //! transport, approval commands or retry actions live here.
 mod message;
+mod pending;
 pub use message::{Body, Bubble, Creator, Message, Role, Sender};
+pub use pending::{Activity, Delivery, LocalMessage, LocalRead, Phase, Receipt};
 
 use crate::{MobileState, Route, ThreadKey, ThreadView, Visit};
 use std::{
@@ -130,6 +132,10 @@ pub enum Line<'a> {
     WorkspacePreparation {
         retryable: bool,
     },
+    PendingTurn {
+        phase: Phase,
+        fold: bool,
+    },
     GuestPending {
         name: Option<&'a str>,
         words: &'a str,
@@ -148,6 +154,37 @@ pub enum FeedError {
     WrongThread,
     AmbiguousId,
     PrivateSuggestions,
+    PrivatePending,
+}
+
+impl<'a> Feed<'a> {
+    fn push_message(
+        &mut self,
+        message: Message<'a>,
+        delivery: Option<Delivery>,
+        previous_user: &mut bool,
+    ) {
+        if delivery.is_none() && message.is_compaction() {
+            *previous_user = false;
+            self.lines.push(Line::Compaction);
+            return;
+        }
+        let Some(mut bubble) = message.present() else {
+            return;
+        };
+        bubble.delivery = delivery;
+        let own = bubble.role == Role::User;
+        if own
+            && *previous_user
+            && let Some(Line::Bubble(previous)) = self.lines.last_mut()
+        {
+            previous.grouped_with_next = true;
+            bubble.grouped_with_previous = true;
+            bubble.continues_steer = previous.steer && bubble.steer;
+        }
+        *previous_user = own;
+        self.lines.push(Line::Bubble(bubble));
+    }
 }
 
 impl MobileState {
@@ -176,6 +213,25 @@ impl MobileState {
         reader: &Visit<Reader>,
         snapshot: Snapshot<'a>,
     ) -> Result<Feed<'a>, FeedError> {
+        self.project_timeline(reader, snapshot, None)
+    }
+
+    /// Merge local operator-only presentation state. This never enqueues, prunes or sends.
+    pub fn pending_timeline<'a>(
+        &'a self,
+        reader: &Visit<Reader>,
+        snapshot: Snapshot<'a>,
+        local: LocalRead<'a>,
+    ) -> Result<Feed<'a>, FeedError> {
+        self.project_timeline(reader, snapshot, Some(local))
+    }
+
+    fn project_timeline<'a>(
+        &'a self,
+        reader: &Visit<Reader>,
+        snapshot: Snapshot<'a>,
+        local: Option<LocalRead<'a>>,
+    ) -> Result<Feed<'a>, FeedError> {
         let Route::Thread(current, state, Audience::Visible(bound)) = &self.route else {
             return Err(FeedError::StaleVisit);
         };
@@ -196,6 +252,9 @@ impl MobileState {
         if read_only && !snapshot.suggestions.is_empty() {
             return Err(FeedError::PrivateSuggestions);
         }
+        if read_only && local.is_some() {
+            return Err(FeedError::PrivatePending);
+        }
         let mut runs = HashMap::new();
         for run in snapshot.runs {
             if run.value.id.is_empty() || runs.insert(run.value.id, run.value).is_some() {
@@ -208,6 +267,17 @@ impl MobileState {
             read_only,
         };
         let mut ids = HashSet::new();
+        for entry in snapshot.entries {
+            if let Entry::Message(message) = entry.value
+                && (message.id.is_empty() || !ids.insert(message.id))
+            {
+                return Err(FeedError::AmbiguousId);
+            }
+        }
+        let pending = local
+            .map(|l| l.plan(snapshot.key, &ids))
+            .transpose()?
+            .unwrap_or_default();
         let mut previous_user = false;
         for entry in snapshot.entries {
             match entry.value {
@@ -219,31 +289,31 @@ impl MobileState {
                     feed.lines.push(Line::WorkspacePreparation { retryable });
                     previous_user = false;
                 }
-                Entry::Message(message) => {
-                    if message.id.is_empty() || !ids.insert(message.id) {
-                        return Err(FeedError::AmbiguousId);
+                Entry::Message(mut message) => {
+                    let mut delivery = None;
+                    if let Some(anchor) = pending.anchor.filter(|m| m.id == message.id) {
+                        if !matches!(
+                            message.sender,
+                            Sender::User {
+                                creator: Creator::Human,
+                                ..
+                            }
+                        ) || message.content != anchor.content
+                        {
+                            return Err(FeedError::AmbiguousId);
+                        }
+                        message.attachments |= anchor.attachments;
+                        delivery = Some(Delivery::Creation);
                     }
-                    if message.is_compaction() {
-                        previous_user = false;
-                        feed.lines.push(Line::Compaction);
-                        continue;
-                    }
-                    let Some(mut bubble) = message.present() else {
-                        continue;
-                    };
-                    let own = bubble.role == Role::User;
-                    if own
-                        && previous_user
-                        && let Some(Line::Bubble(previous)) = feed.lines.last_mut()
-                    {
-                        previous.grouped_with_next = true;
-                        bubble.grouped_with_previous = true;
-                        bubble.continues_steer = previous.steer && bubble.steer;
-                    }
-                    previous_user = own;
-                    feed.lines.push(Line::Bubble(bubble));
+                    feed.push_message(message, delivery, &mut previous_user);
                 }
             }
+        }
+        for (message, delivery) in pending.append {
+            feed.push_message(message, Some(delivery), &mut previous_user);
+        }
+        if let Some((phase, fold)) = pending.turn {
+            feed.lines.push(Line::PendingTurn { phase, fold });
         }
         feed.lines.extend(
             snapshot

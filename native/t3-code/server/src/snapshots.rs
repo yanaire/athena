@@ -121,8 +121,15 @@ pub async fn history(
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     read(host, session, headers, true, move |host| {
-        host.database
-            .history_page(&thread, query.get("cursor").map_or("", String::as_str))
+        let cursor = query.get("cursor").map_or("", String::as_str);
+        if query.contains_key("view")
+            || query.contains_key("throughEntryId")
+            || query.get("detach").is_some_and(|v| v == "1")
+        {
+            host.database.history_page(&thread, cursor)
+        } else {
+            host.database.earlier_conversation_page(&thread, cursor)
+        }
     })
     .await
 }

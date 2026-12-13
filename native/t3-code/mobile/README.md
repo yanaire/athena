@@ -79,6 +79,27 @@ T3 Code v0.1.15 (`4a68c84103da3859d8b363a009216590b1b795ed`)의
   읽기 전용은 이 목록을 받지 않으며 `read_only`가 참이다. 게스트용 대화
   뷰어는 구현하지 않았다. 승인·재시도·전송 동작이나 도구·링크 처리는 없다.
 
+## 같은 대화의 전송 대기 표시
+
+운영자만 `pending_timeline`으로 로컬 표시 상태를 합칠 수 있다. `LocalRead`는
+한 시점의 읽기 결과다. 실제 전송, 재시도, 초안 변경, 대기열에서 삭제, 파일
+열기·업로드를 수행하지 않는다. 계정 변경 시 이전 앱 상태와 입력을 버린다.
+
+- 계정의 접수 내역만 여러 환경·대화가 섞여 있을 수 있다. 환경과 대화가 모두
+  맞는 행만 사용한다. 나머지 목록·순번·대기 메시지는 현재 대화 전용이다.
+  `projected_ids`는 취소·되돌리기로 가려진 메시지를 포함한 현재 데이터의
+  ID이고, `hidden_feed_ids`는 접힘 등으로 표시되지 않은 전체 피드의 ID다.
+- 접수 순번에 도달했거나 해당 ID가 이미 데이터에 있으면 접수 행을 숨긴다.
+  순번을 제공하지 않은 접수는 ID로 대조한다. 창에서 밀려난 과거 접수의
+  영구 정리와 이전 순번으로 되돌아가는 읽기의 배제는 호스트가 담당한다.
+- 첫 메시지의 시간순 위치는 호스트가 정한다. 같은 ID와 본문을 가진 첫 행에
+  첨부 유무만 보완하고 이중 표시하지 않는다. 원본 행이 없으면 아직 반영되지
+  않은 첫 메시지를 뒤에 붙인다. 첨부 내용이나 파일 경로는 받지 않는다.
+- 뒤에 붙는 접수 행보다 대기열에 같은 ID가 있으면 대기열을 우선한다. 나머지는
+  접수 순서, 대기열 순서대로 붙인다. 마지막 대기 메시지에는 전송 중, 접수
+  메시지에는 시작 중 표시를 둔다. 첫 메시지·문맥 정리 명령·진행 중인 작업은
+  예외다. Zen에서는 접힘 자리를 두지 않는다. 게스트 제안은 마지막이다.
+
 ## 비교한 원본
 
 - `apps/mobile/src/App.tsx`, `Stack.tsx`, `state/shell.ts`,
@@ -93,6 +114,9 @@ T3 Code v0.1.15 (`4a68c84103da3859d8b363a009216590b1b795ed`)의
 - `apps/mobile/src/features/threads/{ThreadDetailScreen.tsx,ThreadFeed.tsx,pending-thread-feed.ts,thread-work-log.tsx}`,
   `packages/client-runtime/src/{userMessage.ts,state/turnItemPresentation.ts}`:
   대화 발신자·본문, 인접 행 묶기, 게스트 제안, 승인·입력 및 준비 재시도 표시.
+- `apps/mobile/src/state/{use-thread-composer-state.ts,pending-thread-creation.ts}`와
+  `packages/client-runtime/src/state/threadState.ts`: 현재 대화의 접수·대기 행 선택.
+  `pending-thread-feed.ts`와 `ThreadFeed.tsx`: 순서, 중복 제거, 대기 표시.
 
 딥링크 문자열 파싱, 화면 스택 전체·별도 검사기 화면, 영구 저장소, 알림,
 실제 캐시·네트워크·인증, 메시지 렌더링, iOS/Android 호스트와 패키징은
