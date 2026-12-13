@@ -9,12 +9,14 @@ pub(super) struct Codex {
 }
 impl Codex {
     pub(super) async fn open(profile: &Value, cwd: &Path) -> Result<Self> {
-        Self::open_with(profile, cwd, &[]).await
+        Self::initialize(Self::launch(profile, cwd, &[])?).await
     }
-    pub(super) async fn open_with(profile: &Value, cwd: &Path, extra: &[String]) -> Result<Self> {
+    pub(super) fn launch(profile: &Value, cwd: &Path, extra: &[String]) -> Result<Process> {
         let mut args = vec!["app-server", "--listen", "stdio://"];
         args.extend(extra.iter().map(String::as_str));
-        let stream = Process::launch("codex", profile, cwd, "codex", &args)?;
+        Process::launch("codex", profile, cwd, "codex", &args)
+    }
+    pub(super) async fn initialize(stream: Process) -> Result<Self> {
         let mut this = Self {
             stream,
             seq: 0,

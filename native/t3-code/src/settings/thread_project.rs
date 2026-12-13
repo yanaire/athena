@@ -2,59 +2,7 @@
 //! The project editor writes through App.project. Never retarget it to a
 //! different project's menu row, even if it has the same display name.
 use super::*;
-
-struct Target<'a> {
-    env: &'a str,
-    project: &'a str,
-    thread: &'a str,
-    generation: u64,
-    shell: &'a Value,
-    detail: &'a Value,
-    row: &'a Value,
-}
-
-// A stale search row is not authoritative. Require the current shell and
-// detail to agree as well. A native shell can omit the environment field.
-impl Target<'_> {
-    fn resolve(&self) -> Option<&Value> {
-        let live = |row: &Value| {
-            row["deletedAt"].is_null()
-                && row["archivedAt"].is_null()
-                && row.get("environmentId").is_none_or(|id| id == self.env)
-        };
-        if [self.env, self.project, self.thread]
-            .iter()
-            .any(|s| s.trim().is_empty())
-            || !live(self.shell)
-            || !live(self.detail)
-        {
-            return None;
-        }
-        let mut projects = rows(self.shell, "projects")
-            .iter()
-            .filter(|p| p["id"] == self.project);
-        let project = projects.next()?;
-        if projects.next().is_some()
-            || !live(project)
-            || s(project, "workspaceRoot").trim().is_empty()
-        {
-            return None;
-        }
-        let mut threads = rows(self.shell, "threads")
-            .iter()
-            .filter(|t| t["id"] == self.thread);
-        let current = threads.next()?;
-        if threads.next().is_some()
-            || self.row["updatedAt"] != current["updatedAt"]
-            || ![self.row, current, &self.detail["thread"]]
-                .into_iter()
-                .all(|t| t["id"] == self.thread && t["projectId"] == self.project && live(t))
-        {
-            return None;
-        }
-        Some(project)
-    }
-}
+use crate::app::ThreadTarget as Target;
 
 impl Settings {
     fn project_menu_button(

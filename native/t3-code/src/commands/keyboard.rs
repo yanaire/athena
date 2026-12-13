@@ -89,7 +89,7 @@ impl Commands {
     /// egui-winit can report the candidate-confirming Enter before *or* after Commit.
     /// Keep the entire confirmation frame for the IME, without suppressing the user's
     /// next independent Enter. Enabled alone is not a composition on macOS.
-    pub(super) fn begin_keyboard_frame(&mut self, ctx: &Context, thread: &str) -> bool {
+    pub(crate) fn begin_keyboard_frame(&mut self, ctx: &Context, thread: &str) -> bool {
         // egui computes Tab/Escape focus changes before the app sees this frame.
         // An Escape used to cancel composition must not also blur the editor.
         let mut focused = ctx.memory(|m| m.focused());

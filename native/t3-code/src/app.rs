@@ -13,6 +13,61 @@ use std::{
 use t3_server::Workspace;
 use uuid::Uuid;
 
+mod rename;
+
+pub(crate) struct ThreadTarget<'a> {
+    pub(crate) env: &'a str,
+    pub(crate) project: &'a str,
+    pub(crate) thread: &'a str,
+    pub(crate) generation: u64,
+    pub(crate) shell: &'a Value,
+    pub(crate) detail: &'a Value,
+    pub(crate) row: &'a Value,
+}
+
+// A stale search row is not authoritative. Require the current shell and
+// detail to agree as well. A native shell can omit the environment field.
+impl ThreadTarget<'_> {
+    pub(crate) fn resolve(&self) -> Option<&Value> {
+        let live = |row: &Value| {
+            row["deletedAt"].is_null()
+                && row["archivedAt"].is_null()
+                && row.get("environmentId").is_none_or(|id| id == self.env)
+        };
+        if [self.env, self.project, self.thread]
+            .iter()
+            .any(|s| s.trim().is_empty())
+            || !live(self.shell)
+            || !live(self.detail)
+        {
+            return None;
+        }
+        let mut projects = rows(self.shell, "projects")
+            .iter()
+            .filter(|p| p["id"] == self.project);
+        let project = projects.next()?;
+        if projects.next().is_some()
+            || !live(project)
+            || s(project, "workspaceRoot").trim().is_empty()
+        {
+            return None;
+        }
+        let mut threads = rows(self.shell, "threads")
+            .iter()
+            .filter(|t| t["id"] == self.thread);
+        let current = threads.next()?;
+        if threads.next().is_some()
+            || self.row["updatedAt"] != current["updatedAt"]
+            || ![self.row, current, &self.detail["thread"]]
+                .into_iter()
+                .all(|t| t["id"] == self.thread && t["projectId"] == self.project && live(t))
+        {
+            return None;
+        }
+        Some(project)
+    }
+}
+
 pub fn rows<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v[key].as_array().map(Vec::as_slice).unwrap_or_default()
 }
@@ -73,7 +128,7 @@ pub struct App {
     pub moving: Option<crate::chat::MoveDialog>,
     pub rewind: Option<crate::chat::Rewind>,
     pub stash_open: bool,
-    pub rename: Option<String>,
+    pub rename: Option<rename::Rename>,
     pub archived: bool,
     pub commands: crate::commands::Commands,
     pub settings: crate::settings::Settings,
@@ -654,6 +709,9 @@ impl App {
             | Job::Scan => self.receive_settings(job, data),
             _ => self.receive_tools(job, data),
         }
+        if matches!(job, Job::Shell | Job::Thread | Job::Config) {
+            self.discard_stale_rename();
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -915,10 +973,7 @@ impl App {
                 self.guest_menu(ui);
                 self.handoff_menu(ui);
                 self.related_menu(ui);
-                if ui.button("이름 변경").clicked() {
-                    self.rename = Some(s(&self.detail["thread"], "title").to_owned());
-                    ui.close();
-                }
+                self.rename_menu(ui);
                 if ui
                     .add_enabled(
                         !rows(&self.detail, "messages").is_empty()
@@ -1128,35 +1183,7 @@ impl eframe::App for App {
         self.tag_window(ctx);
         self.command_windows(ctx);
         self.history_windows(ctx);
-        if let Some(mut title) = self.rename.take() {
-            let mut keep = true;
-            egui::Window::new("대화 이름 변경")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, vec2(0., 0.))
-                .show(ctx, |ui| {
-                    let field = ui.text_edit_singleline(&mut title);
-                    ui.horizontal(|ui| {
-                        if ui.button("취소").clicked() {
-                            keep = false;
-                        }
-                        if (ui.button("저장").clicked()
-                            || (field.lost_focus()
-                                && ui.input(|i| i.key_pressed(egui::Key::Enter))))
-                            && !title.trim().is_empty()
-                        {
-                            self.command(
-                                Job::Mutate,
-                                json!({"type":"thread.metadata.update","title":title.trim()}),
-                            );
-                            keep = false;
-                        }
-                    });
-                });
-            if keep {
-                self.rename = Some(title);
-            }
-        }
+        self.rename_window(ctx);
         #[cfg(feature = "smoke")]
         if let Some(mut smoke) = self.smoke.take() {
             smoke.tick(self, ctx);

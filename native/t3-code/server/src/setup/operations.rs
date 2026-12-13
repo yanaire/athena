@@ -7,6 +7,44 @@ mod claude;
 mod hub;
 pub(crate) use hub::protect;
 
+const CHECK_TIMEOUT: Duration = Duration::from_secs(24);
+
+// A failed handshake is not the same as failing to start the executable.
+// Only fixed messages go to the requesting client, never CLI output or paths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CheckFailure {
+    Launch,
+    Initialize,
+    Timeout,
+}
+
+impl std::fmt::Display for CheckFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Launch => "Could not start Codex CLI. Check the executable and its permissions.",
+            Self::Initialize => "Codex app-server did not complete initialization.",
+            Self::Timeout => "Timed out while checking Codex app-server provider status.",
+        })
+    }
+}
+
+impl CheckFailure {
+    fn apply(self, item: &mut Value) {
+        item["status"] = json!("error");
+        item["message"] = json!(self.to_string());
+        item["auth"] = json!({"status":"unknown"});
+        if let Some(row) = item.as_object_mut() {
+            row.remove("usageLimits");
+        }
+        if self == Self::Launch {
+            item["installed"] = json!(false);
+        }
+        if self != Self::Initialize {
+            item["version"] = Value::Null;
+        }
+    }
+}
+
 struct Instance {
     id: String,
     driver: String,
@@ -34,10 +72,28 @@ impl Instance {
     fn version_key(&self) -> String {
         digest(json!([&self.driver, providers::binary(&self.driver, &self.profile)]).to_string())
     }
-    async fn codex(&self, host: &Host, folder: &Path) -> Result<cli::Codex> {
+    fn explicit_check(&self, input: &Value) -> bool {
+        self.driver == "codex"
+            && !self.managed
+            && input["instanceId"] == self.id
+            && input["fresh"] == true
+            && input["refreshModels"] == true
+            && input["cwd"].is_null()
+            && input["modelCatalogOnly"] != true
+            && input["limitsOnly"] != true
+            && input["omitProviders"] != true
+            && input["reloadSecrets"] != true
+    }
+    fn check_key(&self) -> String {
+        digest(json!([self.id, self.identity, self.profile, self.version_key()]).to_string())
+    }
+    fn codex_process(&self, host: &Host, folder: &Path) -> Result<Process> {
         ensure!(self.driver == "codex", "Only Codex supports this operation");
         let args = chatgpt::broker::args(host, &self.id, &self.profile)?;
-        cli::Codex::open_with(&self.profile, folder, &args).await
+        cli::Codex::launch(&self.profile, folder, &args)
+    }
+    async fn codex(&self, host: &Host, folder: &Path) -> Result<cli::Codex> {
+        cli::Codex::initialize(self.codex_process(host, folder)?).await
     }
     async fn status(&self, host: &Host, opts: &Value) -> Result<()> {
         let folder = host.state.join("provider-setup");
@@ -83,7 +139,12 @@ impl Instance {
         }
         match self.driver.as_str() {
             "codex" => {
-                let mut api = self.codex(host, &folder).await?;
+                let stream = self
+                    .codex_process(host, &folder)
+                    .context(CheckFailure::Launch)?;
+                let mut api = cli::Codex::initialize(stream)
+                    .await
+                    .context(CheckFailure::Initialize)?;
                 if !only_models && !self.managed {
                     if !only_limits && let Ok(account) = api.account().await {
                         host.database
@@ -216,6 +277,9 @@ pub(crate) fn snapshot(
 }
 
 async fn refresh(host: &Shared, input: &Value, manage: bool) -> Result<Value> {
+    // This call itself publishes one config change. Discard an explicit
+    // check if a settings edit or another refresh crossed it, even A→B→A.
+    let expected = host.database.config_changes.borrow().wrapping_add(1);
     let settings = host.database.settings()?;
     let scope = input["instanceId"].as_str();
     let cwd = input["cwd"]
@@ -232,23 +296,64 @@ async fn refresh(host: &Shared, input: &Value, manage: bool) -> Result<Value> {
         })
         .filter_map(|v| Instance::new(host, &settings, v["instanceId"].as_str()?).ok())
         .collect::<Vec<_>>();
+    let mut diagnostic = None;
     if manage {
         if scope.is_none() && cwd.is_none() {
             hub::refresh(host, &settings, input["reloadSecrets"] == true).await;
         }
-        futures_util::stream::iter(providers)
-            .for_each_concurrent(4, |p| async move {
-                let _ = tokio::time::timeout(Duration::from_secs(24), p.status(host, input)).await;
-            })
-            .await;
+        if let [p] = providers.as_slice()
+            && p.explicit_check(input)
+        {
+            let key = p.check_key();
+            let failure = match tokio::time::timeout(CHECK_TIMEOUT, p.status(host, input)).await {
+                Err(_) => Some(CheckFailure::Timeout),
+                Ok(Err(e)) => e.downcast_ref::<CheckFailure>().copied(),
+                Ok(Ok(())) => None,
+            };
+            diagnostic = Some((key, failure));
+        } else {
+            futures_util::stream::iter(providers)
+                .for_each_concurrent(4, |p| async move {
+                    let _ = tokio::time::timeout(CHECK_TIMEOUT, p.status(host, input)).await;
+                })
+                .await;
+        }
         host.database.config_changes.send_modify(|n| *n += 1);
     }
-    if input["omitProviders"] == true && scope.is_none() && cwd.is_none() {
+    let stale = || diagnostic.is_some() && *host.database.config_changes.borrow() != expected;
+    if stale() || (input["omitProviders"] == true && scope.is_none() && cwd.is_none()) {
         return Ok(json!({"providers":[]}));
     }
     let mut list = host.providers()?;
     if let Some(id) = scope {
         list.retain(|v| v["instanceId"] == id);
+    }
+    // Never transfer an old result to a replacement profile. On failure
+    // there is no usable skill snapshot, so do not scan the old home.
+    if let Some((key, failure)) = &diagnostic {
+        let [row] = list.as_mut_slice() else {
+            return Ok(json!({"providers":[]}));
+        };
+        if row["installed"] != true
+            || row["enabled"] != true
+            || !Instance::new(
+                host,
+                &host.database.settings()?,
+                required(row, "instanceId")?,
+            )
+            .is_ok_and(|p| p.explicit_check(input) && &p.check_key() == key)
+        {
+            return Ok(json!({"providers":[]}));
+        }
+        if let Some(problem) = failure {
+            problem.apply(row);
+            row["skills"] = json!([]);
+            row["slashCommands"] = json!([]);
+            if stale() {
+                list.clear();
+            }
+            return Ok(json!({"providers":list}));
+        }
     }
     for v in &mut list {
         if v["installed"] != true || v["enabled"] != true {
@@ -272,6 +377,9 @@ async fn refresh(host: &Shared, input: &Value, manage: bool) -> Result<Value> {
         }
         v["skills"] = json!(global);
         v["slashCommands"] = json!(commands);
+    }
+    if stale() {
+        list.clear();
     }
     Ok(json!({"providers":list}))
 }
@@ -464,3 +572,6 @@ async fn dispatch(host: &Shared, method: &str, input: &Value, manage: bool) -> R
         out=work=>out,
     }
 }
+
+#[cfg(test)]
+mod status_tests;
