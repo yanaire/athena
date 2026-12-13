@@ -4,6 +4,8 @@ use egui::{
 };
 use std::path::PathBuf;
 
+pub(crate) mod heading;
+
 pub fn setup(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let mut candidates = Vec::<PathBuf>::new();
@@ -36,6 +38,7 @@ pub fn setup(ctx: &egui::Context) {
             break;
         }
     }
+    heading::install(&mut fonts);
     ctx.set_fonts(fonts);
 }
 

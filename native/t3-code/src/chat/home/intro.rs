@@ -7,9 +7,9 @@ use crate::{
     inbox::chrome::paint::project_name,
     jobs::Job,
     locale::{is_ko, tr},
-    theme::{ink, muted},
+    theme::{heading::font, ink, muted},
 };
-use egui::{Align, Align2, FontId, Layout, Rect, RichText, Ui, UiBuilder, vec2};
+use egui::{Align, Layout, Rect, RichText, Ui, UiBuilder, vec2};
 use serde_json::Value;
 
 fn fresh(row: &Value) -> bool {
@@ -63,18 +63,38 @@ pub(in crate::chat) fn placement(app: &App, lane: Rect, height: f32) -> Option<f
     top(lane, height)
 }
 
-fn heading(project: &str) -> (String, String) {
-    if is_ko() {
-        (
-            format!("{project}에서 무엇을 연구할까요?"),
-            "무엇을 연구할까요?".into(),
-        )
+// The fork tracks the large line at -0.025em. egui skips the first
+// glyph of every style run, so use a slightly tighter, size-relative
+// advance on the title only. Both fit checks and paint use this value.
+fn tracking(size: f32) -> f32 {
+    -0.03 * size
+}
+
+fn heading(p: &egui::Painter, project: &str) -> egui::text::LayoutJob {
+    let (before, after) = if is_ko() {
+        ("", "에서 무엇을 연구할까요?")
     } else {
-        (
-            format!("What should we explore in {project}?"),
-            "What should we explore?".into(),
-        )
+        ("What should we explore in ", "?")
+    };
+    // Keep this one text run for accessibility and for exact fit checks.
+    // Project text is data, never parsed as markup or as a format string.
+    let mut job = egui::text::LayoutJob::default();
+    for (text, medium) in [(before, false), (project, true), (after, false)] {
+        if !text.is_empty() {
+            let mut f = egui::TextFormat::simple(font(p, 30., medium), ink());
+            f.line_height = Some(36.);
+            f.extra_letter_spacing = tracking(30.);
+            job.append(text, 0., f);
+        }
     }
+    job
+}
+
+fn centered(p: &egui::Painter, x: f32, bottom: f32, job: egui::text::LayoutJob) -> f32 {
+    let g = p.layout_job(job);
+    let top = bottom - g.size().y;
+    p.galley(egui::pos2(x - g.size().x / 2., top), g, ink());
+    top
 }
 
 pub(in crate::chat) fn hero(ui: &mut Ui, project: &Value) {
@@ -83,7 +103,6 @@ pub(in crate::chat) fn hero(ui: &mut Ui, project: &Value) {
     let p = ui.painter().with_clip_rect(lane.intersect(ui.clip_rect()));
     let mut y = lane.bottom() - 6.;
     let width = lane.width().max(1.);
-    let (title, short) = heading(name);
     // The same invitation as the fork; never claim the offline sample
     // can execute real research tools.
     let subtitle = tr(
@@ -92,7 +111,7 @@ pub(in crate::chat) fn hero(ui: &mut Ui, project: &Value) {
     );
     let mut job = egui::text::LayoutJob::simple(
         subtitle.into(),
-        FontId::proportional(14.),
+        font(&p, 14., false),
         muted(),
         (width - 32.).clamp(1., 512.),
     );
@@ -102,39 +121,40 @@ pub(in crate::chat) fn hero(ui: &mut Ui, project: &Value) {
     y -= g.size().y;
     p.galley(egui::pos2(lane.center().x, y), g, muted());
     y -= 8.;
-    let size = if width >= 490. { 30. } else { 24. };
-    let font = FontId::proportional(size);
-    let full = p.layout_no_wrap(title.clone(), font.clone(), ink());
-    if ui.ctx().content_rect().width() >= 1024. && full.size().x <= width {
-        p.text(
-            egui::pos2(lane.center().x, y - 18.),
-            Align2::CENTER_CENTER,
-            title,
-            font,
+    let screen = ui.ctx().content_rect();
+    let x = lane.center().x;
+    let full = p.layout_job(heading(&p, name));
+    let small_height = screen.height() <= 448.;
+    if screen.width() >= 1024. && !small_height && full.size().x <= width {
+        p.galley(
+            egui::pos2(x - full.size().x / 2., y - full.size().y),
+            full,
             ink(),
         );
     } else {
-        let mut job =
-            egui::text::LayoutJob::simple_singleline(name.into(), FontId::proportional(16.), ink());
-        job.wrap.max_width = width;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        let g = p.layout_job(job);
-        y -= g.size().y;
-        p.galley(egui::pos2(lane.center().x - g.size().x / 2., y), g, ink());
-        let sy = y - 22.;
-        let size = if p.layout_no_wrap(short.clone(), font, ink()).size().x <= width {
-            size
-        } else {
-            22.
-        };
-        p.text(
-            egui::pos2(lane.center().x, sy),
-            Align2::CENTER_CENTER,
-            short,
-            FontId::proportional(size),
-            ink(),
-        );
+        // At smaller widths the fork breaks the project onto its own line;
+        // an oversized name must not displace the composer or overflow it.
+        let mut project =
+            egui::text::LayoutJob::simple_singleline(name.into(), font(&p, 16., true), ink());
+        project.wrap.max_width = width;
+        project.wrap.max_rows = 1;
+        project.wrap.break_anywhere = true;
+        project.sections[0].format.line_height = Some(24.);
+        let y = centered(&p, x, y, project) - 8.;
+        let size = if screen.width() < 640. { 24. } else { 30. };
+        let height = if size == 24. { 32. } else { 36. };
+        if !small_height && y - lane.top() >= height {
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                tr("What should we explore?", "무엇을 연구할까요?").into(),
+                font(&p, size, false),
+                ink(),
+            );
+            job.sections[0].format.line_height = Some(height);
+            job.sections[0].format.extra_letter_spacing = tracking(size);
+            job.wrap.max_width = width;
+            job.wrap.max_rows = 1;
+            centered(&p, x, y, job);
+        }
     }
 }
 

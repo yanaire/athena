@@ -107,3 +107,67 @@ fn hero_keeps_english_and_korean_distinct_and_never_exposes_a_path() {
         }
     }
 }
+
+#[test]
+fn heading_uses_only_the_project_weight_and_reflows_at_the_fork_breakpoint() {
+    activate(Language::English);
+    let ctx = Context::default();
+    let mut fonts = egui::FontDefinitions::default();
+    crate::theme::heading::install(&mut fonts);
+    ctx.set_fonts(fonts);
+    for (w, h, available, inline, short) in [
+        (1024., 656., 672., true, false),
+        (1023., 656., 671., false, true),
+        (1280., 800., 400., false, true),
+        (840., 560., 536., false, true),
+        (1024., 448., 672., false, false),
+    ] {
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| {
+                        let lane = Rect::from_min_size(Pos2::ZERO, vec2(available, 212.));
+                        let mut sub = ui.new_child(UiBuilder::new().max_rect(lane));
+                        let single = heading(sub.painter(), "Sample Project");
+                        assert_eq!(single.sections.len(), 3);
+                        for (i, section) in single.sections.iter().enumerate() {
+                            assert_eq!(section.format.font_id, font(sub.painter(), 30., i == 1));
+                            assert!((section.format.extra_letter_spacing + 0.9).abs() < 0.001);
+                        }
+                        assert_ne!(
+                            single.sections[0].format.font_id.family,
+                            single.sections[1].format.font_id.family
+                        );
+                        assert_eq!(
+                            &single.text[single.sections[1].byte_range.clone()],
+                            "Sample Project"
+                        );
+                        hero(&mut sub, &json!({"id":"demo","title":"Sample Project"}));
+                    });
+            },
+        );
+        let mut lines = Vec::new();
+        for paint in &out.shapes {
+            if let Shape::Text(t) = &paint.shape {
+                let bounds = t.galley.rect.translate(t.pos.to_vec2());
+                assert!(
+                    paint.clip_rect.expand(1.).contains_rect(bounds),
+                    "{w} {h} {bounds:?}"
+                );
+                lines.push(t.galley.text());
+            }
+        }
+        assert_eq!(
+            lines.contains(&"What should we explore in Sample Project?"),
+            inline
+        );
+        assert_eq!(lines.contains(&"What should we explore?"), short);
+        assert_eq!(lines.contains(&"Sample Project"), !inline);
+        assert!(out.platform_output.commands.is_empty());
+    }
+}
