@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 mod binding_labels;
 mod favorites;
 mod keyboard;
+mod new_thread;
 mod path_completion;
 mod picker;
 pub(crate) use keyboard::{composer_id, insert_suggestion, take_send, take_suggestion};
@@ -349,6 +350,7 @@ pub struct Commands {
     favorite_change: Option<favorites::Change>,
     permission_request: Option<PermissionRequest>,
     pub palette: bool,
+    new_thread: Option<new_thread::Chooser>,
     pub(crate) picker: picker::Picker,
     pub(crate) paths: path_completion::Completion,
     pub composer_focus: bool,
@@ -1066,7 +1068,9 @@ impl App {
         if self.commands.picker.open() {
             self.model_window_with_settings(ctx);
         }
-        if self.commands.palette {
+        if self.commands.new_thread.is_some() {
+            self.new_thread_window(ctx);
+        } else if self.commands.palette {
             let visit = self.palette_visit();
             if let Some(target) =
                 self.commands
@@ -1191,6 +1195,7 @@ impl App {
 
 impl Commands {
     fn open_palette(&mut self, visit: PaletteVisit, shell: &Value) {
+        self.new_thread = None;
         self.palette = true;
         self.picker.close();
         self.palette_visit = Some(visit);

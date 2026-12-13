@@ -1,0 +1,120 @@
+use super::*;
+use serde_json::json;
+
+fn fixture() -> (PaletteVisit, Value) {
+    let visit = PaletteVisit {
+        environment: "local".into(),
+        project: "p".into(),
+        thread: "t".into(),
+        generation: 3,
+        clock: (4, 1),
+        archived: false,
+    };
+    let folder = |id: &str, title: &str| {
+        let root = if cfg!(windows) {
+            format!("C:/mock/{id}")
+        } else {
+            format!("/mock/{id}")
+        };
+        json!({"id":id,"title":title,"workspaceRoot":root})
+    };
+    let mut shell = json!({"snapshotSequence":3,"projects":[folder("first","Twin"),folder("p","Example"),folder("last","Twin"),folder("star","Pinned"),folder("past","Closed"),folder("temp","Scratch")]});
+    shell["projects"][3]["pinnedAt"] = json!("now");
+    shell["projects"][4]["archivedAt"] = json!("past");
+    shell["projects"][5]["isScratch"] = json!(true);
+    (visit, shell)
+}
+
+#[test]
+fn current_then_pinned_then_shell_order_with_only_ambiguous_paths_shown() {
+    let (visit, shell) = fixture();
+    let list = projects(&visit, &Value::Null, &shell).unwrap();
+    assert!(!list.direct);
+    let ids = list
+        .choices
+        .iter()
+        .map(|v| v.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["p", "star", "first", "last"]);
+    for (i, p) in list.choices.iter().enumerate() {
+        assert_eq!(p.label.contains("/mock/"), i >= 2);
+    }
+    let mut other = shell.clone();
+    other["projects"][2]["workspaceRoot"] = json!("/changed");
+    assert_ne!(
+        projects(&visit, &Value::Null, &other).unwrap().stamp,
+        list.stamp
+    );
+    let scratch = projects(
+        &visit,
+        &json!({"scratchWorkspaceRoot":shell["projects"][1]["workspaceRoot"]}),
+        &shell,
+    )
+    .unwrap();
+    assert_ne!(list.stamp, scratch.stamp);
+    assert_eq!(scratch.choices[0].id, visit.project);
+    assert!(
+        scratch.choices[0]
+            .label
+            .ends_with(tr("No project", "프로젝트 없음"))
+    );
+    assert_eq!(scratch.choices.len(), 4);
+}
+
+#[test]
+fn invalid_sibling_never_silently_promotes_the_current_project() {
+    let (visit, mut shell) = fixture();
+    shell["projects"].as_array_mut().unwrap().truncate(2);
+    shell["projects"][0]["environmentId"] = json!("elsewhere");
+    let list = projects(&visit, &Value::Null, &shell).unwrap();
+    assert_eq!(list.choices.len(), 1);
+    assert!(!list.direct);
+    shell["projects"][0]["id"] = json!("p");
+    assert!(projects(&visit, &Value::Null, &shell).is_none());
+    shell["projects"].as_array_mut().unwrap().remove(0);
+    assert!(projects(&visit, &Value::Null, &shell).unwrap().direct);
+    shell["snapshotSequence"] = Value::Null;
+    assert!(projects(&visit, &Value::Null, &shell).is_none());
+}
+
+#[test]
+fn opening_and_editing_with_enter_never_launch_the_first_match() {
+    let (visit, shell) = fixture();
+    let list = projects(&visit, &Value::Null, &shell).unwrap();
+    let ctx = Context::default();
+    let mut chooser = Chooser {
+        anchor: Id::new("test"),
+        stamp: list.stamp,
+        sequence: list.sequence,
+        search: String::new(),
+        cursor: 0,
+        pass: ctx.cumulative_pass_nr(),
+        seen: ctx.cumulative_pass_nr(),
+    };
+    let enter = |pressed| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let mut frame = |events| {
+        let mut choice = Pick::Open;
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| choice = chooser.show(ctx, &list.choices, false),
+        );
+        choice
+    };
+    assert!(matches!(frame(vec![enter(true)]), Pick::Open));
+    assert!(matches!(frame(vec![enter(false)]), Pick::Open));
+    assert!(matches!(
+        frame(vec![Event::Paste("pinned".into()), enter(true)]),
+        Pick::Open
+    ));
+    assert!(matches!(frame(vec![enter(false)]), Pick::Open));
+    assert!(matches!(frame(vec![enter(true)]), Pick::Select(1)));
+}

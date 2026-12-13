@@ -882,9 +882,7 @@ impl App {
         if controls.open.clicked() {
             self.pick_folder();
         }
-        if controls.new_thread.clicked() {
-            self.create(self.project.clone());
-        }
+        self.sidebar_new_thread(&controls.new_thread);
         if std::mem::take(&mut self.commands.search_focus) {
             controls.search.request_focus();
         }
