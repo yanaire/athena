@@ -408,6 +408,18 @@ fn fits(binding: &Value, key: &str, m: Modifiers, requires_modifier: bool) -> bo
         && m.shift == (rule["shiftKey"] == true || shifted_send)
 }
 
+fn queue_owns_enter(detail: &Value) -> bool {
+    rows(detail, "runs").iter().any(|run| {
+        run["status"] == "queued"
+            && run["completedAt"].is_null()
+            && !rows(detail, "messages").iter().any(|message| {
+                message["id"] == run["userMessageId"]
+                    && (!message["delegatedCompletion"].is_null()
+                        || !message["notification"].is_null())
+            })
+    })
+}
+
 pub fn label(rule: &Value) -> String {
     let b = &rule["shortcut"];
     let mut segments = Vec::new();
@@ -457,17 +469,23 @@ impl App {
     }
 
     fn shortcut_when(&self, v: &Value, editing: bool) -> bool {
+        self.when_with_empty(v, editing, self.draft.text.is_empty())
+    }
+
+    fn when_with_empty(&self, v: &Value, editing: bool, empty: bool) -> bool {
         if v.is_null() {
             return true;
         }
         match s(v, "type") {
             "and" => {
-                self.shortcut_when(&v["left"], editing) && self.shortcut_when(&v["right"], editing)
+                self.when_with_empty(&v["left"], editing, empty)
+                    && self.when_with_empty(&v["right"], editing, empty)
             }
             "or" => {
-                self.shortcut_when(&v["left"], editing) || self.shortcut_when(&v["right"], editing)
+                self.when_with_empty(&v["left"], editing, empty)
+                    || self.when_with_empty(&v["right"], editing, empty)
             }
-            "not" => !self.shortcut_when(&v["node"], editing),
+            "not" => !self.when_with_empty(&v["node"], editing, empty),
             "identifier" => match s(v, "name") {
                 "previewFocus" => self.tools.panel == Panel::Browser && self.tools.browser.focused,
                 "terminalFocus" => {
@@ -480,7 +498,7 @@ impl App {
                 "usagePageOpen" => self.settings.visible && self.settings.tab == 6,
                 "modelPickerOpen" => self.commands.picker.open(),
                 "composerFocus" => self.commands.composer_focus,
-                "composerEmpty" => self.draft.text.is_empty(),
+                "composerEmpty" => empty,
                 "draftThreadRoute" => rows(&self.detail, "runs").is_empty(),
                 "turnRunning" => rows(&self.detail, "runs")
                     .iter()
@@ -783,14 +801,33 @@ impl App {
         let single_key = events.len() == 1;
         for (key, mods, repeat) in events {
             let id = key_id(key);
-            let command = rows(&self.config, "keybindings")
-                .iter()
-                .rev()
-                .find(|b| {
-                    fits(b, &id, mods, requires_modifier)
-                        && self.shortcut_when(&b["whenAst"], editable)
-                })
-                .map(|b| s(b, "command").to_owned());
+            let binding = rows(&self.config, "keybindings").iter().rev().find(|b| {
+                fits(b, &id, mods, requires_modifier) && self.shortcut_when(&b["whenAst"], editable)
+            });
+            // A queued head owns the resolved shortcut even when it cannot be
+            // steered. Never turn it into a new composer send or a line break.
+            // Recheck this rule only: attachments make the draft nonempty for
+            // Ctrl+Enter on Windows, not for the explicit Mac queue chord.
+            if let Some(rule) = binding
+                && key == Key::Enter
+                && self.commands.composer_focus
+                && rule["command"] == "thread.steerQueuedMessage"
+                && self.when_with_empty(
+                    &rule["whenAst"],
+                    editable,
+                    self.draft.text.is_empty() && self.draft.attachments.is_empty(),
+                )
+                && queue_owns_enter(&self.detail)
+            {
+                // consume_key also matches extra Shift/Alt on other events.
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| {
+                        !matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if *modifiers == mods)
+                    });
+                });
+                continue;
+            }
+            let command = binding.map(|b| s(b, "command").to_owned());
             if command.as_deref() == Some("composer.mode")
                 && (repeat
                     || !single_key
@@ -1619,6 +1656,23 @@ mod tests {
             );
         }
         activate(Language::default());
+    }
+
+    #[test]
+    fn explicit_user_queue_owns_enter_even_when_held_or_not_loaded_yet() {
+        let mut detail =
+            json!({"runs":[{"status":"running"},{"status":"waiting","queueHeld":true}]});
+        assert!(!queue_owns_enter(&detail));
+        detail["runs"][1] = json!({"status":"queued","userMessageId":"u","queueHeld":true});
+        assert!(queue_owns_enter(&detail));
+        for field in ["delegatedCompletion", "notification"] {
+            detail["messages"] = json!([{"id":"u",field:{}}]);
+            assert!(!queue_owns_enter(&detail));
+        }
+        detail["messages"] = json!([{"id":"u","attachments":[{}]}]);
+        assert!(queue_owns_enter(&detail));
+        detail["runs"][1]["completedAt"] = json!("done");
+        assert!(!queue_owns_enter(&detail));
     }
 
     #[test]

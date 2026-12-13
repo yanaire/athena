@@ -1,5 +1,6 @@
 use super::*;
 
+mod preview;
 mod shortcut;
 
 #[derive(Default)]
@@ -268,9 +269,7 @@ impl App {
                     ui.horizontal(|ui|{
                         if r["queueHeld"]==true{chip(ui,crate::locale::tr("Held", "보류"),muted());}
                         let text=s(msg,"text");
-                        let preview=if text.is_empty(){crate::locale::tr("Attachments", "첨부 파일")}else{text};
-                        let width=(ui.available_width()-64.).max(80.);
-                        ui.add_sized([width,22.],egui::Label::new(preview).truncate()).on_hover_text(text);
+                        preview::show(ui,msg,text);
                         ui.menu_button("⋯",|ui|{
                             if msg["context"]["guest"].is_null()&&ui.button(crate::locale::tr("Edit", "수정")).clicked(){self.queue.editing=Some((run.to_owned(),text.to_owned()));ui.close();}
                             if let Some(active)=current&&active["modelSelection"]==r["modelSelection"]&&r["freshContext"]!=true&&
