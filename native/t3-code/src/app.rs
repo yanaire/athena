@@ -298,6 +298,9 @@ impl App {
     pub fn command(&mut self, job: Job, mut fields: Value) {
         fields["threadId"] = json!(self.thread);
         fields["commandId"] = json!(id());
+        if job == Job::Send {
+            self.bind_send_new(&fields);
+        }
         self.load(job, "orchestration.dispatchCommand", fields);
     }
 
@@ -484,6 +487,7 @@ impl App {
         if job == Job::Send {
             let action = self.commands.after_send.take();
             let advance = self.commands.advance.take();
+            let launch = self.confirm_send_new(&reply, self.archive_changed_through);
             let sequence = reply
                 .result
                 .as_ref()
@@ -506,7 +510,7 @@ impl App {
                 self.fresh_composer = false;
                 self.queue.reset_dispatch();
                 match action.as_deref() {
-                    Some("composer.sendAndNewThread") => self.create(self.project.clone()),
+                    Some("composer.sendAndNewThread") => self.commands.send_new = launch,
                     Some("composer.sendAndNextThread") => {
                         if let Some((serial, plan)) = advance
                             && reply.serial == serial
@@ -869,7 +873,9 @@ impl App {
             // can still complete on the server, but must not take over this visit,
             // even if the user toggles back before its reply arrives.
             self.archive_changed_through = self.jobs.last_issued();
+            self.tools.clear_recorded_change();
             self.commands.advance = None;
+            self.commands.send_new = None;
             self.archived = !self.archived;
             self.inbox.clear_archive_search(ui.ctx());
             self.query.clear();

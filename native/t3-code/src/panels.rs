@@ -14,6 +14,7 @@ pub(crate) mod device;
 #[cfg(feature = "athena-preview")]
 mod outputs_sheet;
 mod terminal;
+mod tool_diff;
 pub(crate) use terminal::LoginTerminal;
 mod git;
 pub(crate) use git::RepositoryBook;
@@ -30,11 +31,13 @@ pub enum Panel {
     Device,
     #[cfg(any(test, feature = "athena-preview"))]
     AthenaPreview,
+    ToolDiff,
 }
 
 #[derive(Default)]
 pub struct Tools {
     pub panel: Panel,
+    recorded: tool_diff::Selection,
     #[cfg(any(test, feature = "athena-preview"))]
     athena_preview: athena_preview::Preview,
     #[cfg(feature = "athena-preview")]
@@ -133,6 +136,9 @@ impl App {
     }
 
     pub fn load_panel(&mut self) {
+        if self.tools.panel == Panel::ToolDiff {
+            return;
+        }
         #[cfg(any(test, feature = "athena-preview"))]
         if self.tools.panel == Panel::AthenaPreview {
             self.tools.athena_preview = Default::default();
@@ -170,7 +176,7 @@ impl App {
             Panel::Device => self.load_devices(),
             #[cfg(any(test, feature = "athena-preview"))]
             Panel::AthenaPreview => {}
-            Panel::None => {}
+            Panel::None | Panel::ToolDiff => {}
         }
     }
 
@@ -212,6 +218,7 @@ impl App {
         let label = match self.tools.panel {
             Panel::Files => crate::locale::tr("Project files", "프로젝트 파일"),
             Panel::Diff => crate::locale::tr("Changes", "변경 사항"),
+            Panel::ToolDiff => crate::locale::tr("Tool call", "도구 호출"),
             Panel::Terminal => crate::locale::tr("Terminal", "터미널"),
             Panel::Side => crate::locale::tr("Side chat", "사이드 채팅"),
             Panel::Browser => crate::locale::tr("Browser", "브라우저"),
@@ -288,9 +295,10 @@ impl App {
                         {
                             self.commands.maximized = !self.commands.maximized;
                         }
-                        if button(ui, Icon::Refresh, "", false)
-                            .on_hover_text(crate::locale::tr("Refresh", "새로고침"))
-                            .clicked()
+                        if self.tools.panel != Panel::ToolDiff
+                            && button(ui, Icon::Refresh, "", false)
+                                .on_hover_text(crate::locale::tr("Refresh", "새로고침"))
+                                .clicked()
                         {
                             self.load_panel();
                         }
@@ -300,6 +308,7 @@ impl App {
                 match self.tools.panel {
                     Panel::Files => self.files(ui),
                     Panel::Diff => self.diff(ui),
+                    Panel::ToolDiff => self.recorded_change_panel(ui),
                     Panel::Terminal => self.terminal(ui),
                     Panel::Side => self.side_chat(ui),
                     Panel::Browser => self.browser_panel(ui),

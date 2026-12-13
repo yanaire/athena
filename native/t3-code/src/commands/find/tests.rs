@@ -740,3 +740,131 @@ fn heading_quote_and_list_hits_skip_numbering_without_moving_glyphs() {
         assert!((rect.top() - pos.y).abs() < 1.);
     }
 }
+
+#[test]
+fn a_plan_indexes_the_visible_title_and_prose_not_sources_or_commands() {
+    let source = "\u{feff}# 복원 설계 ###\r\n\r\n## Summary\r\n\r\n- **복원** 설계\r\n- [복원 설계](https://host.invalid/private)\r\n";
+    let mut detail = json!({"thread":{"id":"test","projectId":"p"},"turnItems":[{
+        "type":"proposed_plan","id":"p-1","threadId":"test","markdown":source,"text":"raw-unrendered","status":"completed","streaming":false
+    }]});
+    let scope = visit();
+    for missing in ["private", "summary", "raw-unrendered", "설계\n복원", "###"] {
+        assert!(scope.results(&detail, missing).is_empty(), "{missing}");
+    }
+    let found = scope.results(&detail, "복원 설계");
+    assert_eq!(found.len(), 3);
+    let ctx = egui::Context::default();
+    let draw = |selected: Option<usize>| {
+        let bounds = std::cell::Cell::new(None);
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(310., 650.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mark = selected
+                        .map(|i| found.mark(0, i, true, &bounds))
+                        .unwrap_or_default();
+                    let result = crate::markdown::plan::show(
+                        ui,
+                        source,
+                        mark,
+                        Some(egui::Id::new("plan-search")),
+                        true,
+                    );
+                    assert!(result.is_none());
+                });
+            },
+        );
+        assert!(output.platform_output.commands.is_empty());
+        let labels = output
+            .shapes
+            .into_iter()
+            .filter_map(|s| {
+                if let egui::Shape::Text(t) = s.shape {
+                    Some((t.galley.text().to_owned(), t.pos, t.galley.size()))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        (labels, bounds.get())
+    };
+    let (base, empty) = draw(None);
+    assert!(empty.is_none());
+    assert_eq!(
+        base.iter().filter(|(s, _, _)| s.contains("복원")).count(),
+        3
+    );
+    let mut last = 0.;
+    for i in 0..3 {
+        let (labels, chosen) = draw(Some(i));
+        assert_eq!(labels, base);
+        let y = chosen.unwrap().center().y;
+        assert!(y > last);
+        last = y;
+    }
+    assert_eq!(detail["turnItems"][0]["markdown"], source);
+    detail["turnItems"][0]["streaming"] = json!(true);
+    assert!(scope.results(&detail, "복원").is_empty());
+    detail["turnItems"][0]["streaming"] = json!(false);
+    detail["turnItems"][0]["markdown"] = json!("# 검색\n\n~~~text\n복원\n~~~");
+    assert!(scope.results(&detail, "복원").is_empty());
+}
+
+#[test]
+fn only_a_hidden_occurrence_opens_a_plan_after_a_blank_title_separator() {
+    let ctx = egui::Context::default();
+    let mut source = String::from("# reference 01\n\nreference 02\n");
+    for n in 3..22 {
+        source.push_str(&format!("step {n}\n"));
+    }
+    source.push_str("reference 03\n");
+    let detail = json!({"thread":{"id":"test","projectId":"p"},"turnItems":[
+        {"type":"proposed_plan","id":"p-1","threadId":"test","markdown":source,"status":"completed","streaming":false}
+    ]});
+    let scope = visit();
+    let found = scope.results(&detail, "reference");
+    assert_eq!(found.len(), 3);
+    for (chosen, expanded) in [
+        (None, false),
+        (Some(0), false),
+        (Some(1), false),
+        (Some(2), true),
+        (None, true),
+    ] {
+        let bounds = std::cell::Cell::new(None);
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(540., 620.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mark = chosen
+                        .map(|i| found.mark(0, i, true, &bounds))
+                        .unwrap_or_default();
+                    let result = crate::markdown::plan::show(
+                        ui,
+                        &source,
+                        mark,
+                        Some(egui::Id::new("long-plan")),
+                        true,
+                    );
+                    assert!(result.is_none());
+                });
+            },
+        );
+        let visible=output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text().contains("reference 03")));
+        assert_eq!(visible, expanded, "at index {chosen:?}");
+        assert_eq!(bounds.get().is_some(), chosen.is_some());
+        assert!(output.platform_output.commands.is_empty());
+    }
+}

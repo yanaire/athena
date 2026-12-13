@@ -65,10 +65,15 @@ impl Visit {
                 continue;
             }
             let visible = crate::chat::visible_find_text(item);
+            // Plans have no searchable raw text fallback: only their displayed
+            // title and Markdown prose can correspond to a selectable range.
+            if item["type"] == "proposed_plan" && visible.is_none() {
+                continue;
+            }
             // A mapped reply contains no literal line feeds within a
             // paragraph. A query may not span separate selectable labels.
             if visible.is_some()
-                && item["type"] == "assistant_message"
+                && matches!(s(item, "type"), "assistant_message" | "proposed_plan")
                 && results.query.contains('\n')
             {
                 continue;
@@ -169,6 +174,10 @@ fn color(active: bool, dark: bool) -> Color32 {
 }
 
 impl Mark<'_> {
+    pub(crate) fn selected(self) -> bool {
+        self.jump && self.chosen.is_some()
+    }
+
     pub(crate) fn active(self) -> bool {
         !self.query.is_empty()
     }

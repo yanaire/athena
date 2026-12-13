@@ -602,5 +602,6 @@ impl App {
     }
 }
 
+pub(super) mod after_send;
 #[cfg(test)]
 mod tests;

@@ -4,6 +4,7 @@ use crate::{commands::find::Mark, locale::tr, theme::*};
 use egui::{Color32, FontId, Frame, Label, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
+pub(crate) mod plan;
 mod segments;
 
 #[derive(Default)]
@@ -193,6 +194,7 @@ pub fn code(ui: &mut Ui, lang: &str, source: &str) {
     code_block(ui, lang, source, None, false);
 }
 
+mod fence_title;
 mod json;
 #[cfg(test)]
 mod json_tests;
@@ -320,16 +322,21 @@ fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>, hi
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                caption(
-                    ui,
-                    if lang.is_empty() {
-                        tr("Code", "코드")
-                    } else {
-                        lang
-                    },
-                );
+                let copy_label = tr("Copy code", "코드 복사");
+                if owner.is_some() && !lang.is_empty() {
+                    fence_title::show(ui, lang, copy_label);
+                } else {
+                    caption(
+                        ui,
+                        if lang.is_empty() {
+                            tr("Code", "코드")
+                        } else {
+                            lang
+                        },
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let copy = ui.small_button(tr("Copy code", "코드 복사"));
+                    let copy = ui.small_button(copy_label);
                     let Some(id) = owner else {
                         if copy.clicked() {
                             ui.ctx().copy_text(source.to_owned());

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 mod answers;
 mod assistant_message;
 mod attachments;
+mod command_row;
 mod composer_layout;
 mod copy_button;
 mod landing;
@@ -220,6 +221,9 @@ pub(crate) fn visible_find_text(item: &Value) -> Option<std::borrow::Cow<'_, str
     match s(item, "type") {
         "user_message" if user_message::plain(item) => Some(s(item, "text").into()),
         "assistant_message" => crate::markdown::reply_text(s(item, "text")),
+        "proposed_plan" if item["status"] == "completed" && item["streaming"] == false => {
+            crate::markdown::plan::searchable(s(item, "markdown"))
+        }
         _ => None,
     }
 }
@@ -326,6 +330,7 @@ impl App {
     fn timeline(&mut self, ui: &mut Ui, canvas: &mut Ui) {
         let mut pages = std::mem::take(&mut self.pages);
         let mut opened = None;
+        let mut recorded = None;
         let mut turn = None;
         let mut use_plan = None;
         let mut fork = None;
@@ -460,17 +465,10 @@ impl App {
                         "system_notice"=>{caption(ui,s(item,"message"));}
                         "error"=>{ui.colored_label(error_color(),s(&item["failure"],"message"));}
                         "command_execution" if self.settings.prefs.show_tools=>{
-                            let input=s(item,"input");
-                            let label=if input.is_empty(){s(item,"title")}else{input};
-                            egui::CollapsingHeader::new(RichText::new(label.chars().take(84).collect::<String>()).monospace().size(13.))
-                                .id_salt(s(item,"id")).show(ui,|ui|{
-                                    ui.monospace(input);
-                                    ui.monospace(s(item,"output"));
-                                    caption(ui,s(item,"status"));
-                                });
+                            command_row::show(ui,item);
                         }
                         "reasoning"|"command_execution"|"todo_list"|"file_change"|"proposed_plan"=>{
-                            self.activity_row(ui,item,&mut opened,&mut use_plan);
+                            self.activity_row(ui,item,&mut opened,&mut use_plan,&mut recorded,mark);
                         }
                         "handoff_request"=>{
                             card().show(ui,|ui|{
@@ -662,8 +660,8 @@ impl App {
                 Some(format!("> {}\n\n", body.replace('\n', "\n> "))),
             );
         }
-        if let Some(body) = use_plan {
-            self.draft_plan(body);
+        if let Some(intent) = use_plan {
+            self.draft_plan(ui.ctx(), intent);
         }
         if let Some(n) = turn {
             self.show_checkpoint(n);
@@ -685,6 +683,8 @@ impl App {
                     json!({"cwd":self.cwd(),"relativePath":file.split('#').next()}),
                 );
             }
+        } else if let Some(target) = recorded {
+            self.open_recorded_change(ui.ctx(), target);
         }
     }
 

@@ -1,6 +1,8 @@
 use super::*;
 use crate::locale::tr;
 
+mod plan_insert;
+
 impl App {
     pub(super) fn provider_label(&self, ui: &mut Ui, item: &Value) {
         let run = rows(&self.detail, "runs")
@@ -21,29 +23,14 @@ impl App {
             );
     }
 
-    pub(super) fn draft_plan(&mut self, body: String) {
-        if !self.draft.text.is_empty() {
-            self.draft.text.push_str("\n\n");
-        }
-        self.draft
-            .text
-            .push_str(&format!("다음 계획을 구현해 주세요.\n\n{body}"));
-        if self.plan {
-            self.plan = false;
-            self.command(
-                Job::Mutate,
-                json!({"type":"thread.interaction-mode.set","interactionMode":"default"}),
-            );
-        }
-        self.focus = true;
-    }
-
     pub(super) fn activity_row(
         &self,
         ui: &mut Ui,
         item: &Value,
         opened: &mut Option<String>,
-        use_plan: &mut Option<String>,
+        use_plan: &mut Option<egui::Id>,
+        recorded: &mut Option<egui::Id>,
+        mark: crate::commands::find::Mark<'_>,
     ) {
         match s(item, "type") {
             "reasoning" if self.settings.prefs.show_tools => {
@@ -95,21 +82,24 @@ impl App {
             }
             "proposed_plan" => {
                 card().show(ui, |ui| {
-                    ui.strong(tr("Proposed plan", "제안된 계획"));
-                    if let Some(file) = crate::markdown::render(ui, s(item, "markdown")) {
+                    let owner = plan_insert::card_owner(self, item);
+                    let interactive = plan_insert::interactive(self, ui.ctx());
+                    if let Some(file) = crate::markdown::plan::show(
+                        ui,
+                        s(item, "markdown"),
+                        mark,
+                        owner,
+                        interactive,
+                    ) {
                         *opened = Some(file);
                     }
                     ui.horizontal_wrapped(|ui| {
                         if item["streaming"] != true
-                            && ui
-                                .button(tr("Draft from plan", "이 계획으로 작성"))
-                                .clicked()
+                            && let Some(intent) = plan_insert::button(self, ui, item)
                         {
-                            *use_plan = Some(s(item, "markdown").to_owned());
+                            *use_plan = Some(intent);
                         }
-                        if ui.button(tr("Copy to clipboard", "계획 복사")).clicked() {
-                            ui.ctx().copy_text(s(item, "markdown").to_owned());
-                        }
+                        plan_insert::copy(ui, item, owner.filter(|_| interactive));
                     });
                 });
             }
@@ -127,6 +117,9 @@ impl App {
                                     .display()
                                     .to_string(),
                             );
+                        }
+                        if let Some(target) = self.recorded_change_link(ui, item) {
+                            *recorded = Some(target);
                         }
                         if let Some(diff) = item["diffStr"].as_str() {
                             ui.monospace(diff);

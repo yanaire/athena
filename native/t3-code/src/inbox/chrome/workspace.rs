@@ -69,7 +69,9 @@ pub(super) fn text(ui: &Ui, rect: Rect, title: &str, color: Color32, size: f32) 
 fn panel_choice(active: Panel, previous: Panel) -> Panel {
     match active {
         Panel::Terminal | Panel::None => match previous {
-            Panel::Device | Panel::Browser | Panel::Diff | Panel::Files => previous,
+            Panel::Device | Panel::Browser | Panel::Diff | Panel::Files | Panel::ToolDiff => {
+                previous
+            }
             _ => Panel::Files,
         },
         other => other,
@@ -302,6 +304,7 @@ impl Workspace<'_> {
         }
         let choice = panel_choice(active, self.previous);
         let name = match choice {
+            Panel::ToolDiff => tr("Tool call", "도구 호출"),
             #[cfg(feature = "athena-preview")]
             Panel::AthenaPreview => outputs::caption(),
             _ => entries

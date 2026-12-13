@@ -404,6 +404,7 @@ pub struct Commands {
     pub maximized: bool,
     pub previous_panel: Panel,
     pub after_send: Option<String>,
+    pub(crate) send_new: Option<new_thread::after_send::Plan>,
     pub(crate) advance: Option<(u64, crate::inbox::navigation::Advance)>,
     query: String,
     palette_visit: Option<PaletteVisit>,
@@ -793,6 +794,7 @@ impl App {
     }
 
     pub fn shortcuts(&mut self, ctx: &Context) {
+        self.observe_send_new(ctx);
         if self.commands.new_thread.is_some() || self.commands.permission_request.is_some() {
             self.commands.advance = None;
         } else {
@@ -1111,6 +1113,11 @@ impl App {
                 });
                 continue;
             }
+            let launch =
+                command.as_deref() == Some("composer.sendAndNewThread") && single_key && !repeat;
+            if launch {
+                self.commands.send_new = self.plan_send_new(ctx, key, mods);
+            }
             let next = if command.as_deref() == Some("composer.sendAndNextThread")
                 && navigation
                 && single_key
@@ -1141,6 +1148,9 @@ impl App {
                 ctx.input_mut(|i| {
                     i.consume_key(mods, key);
                 });
+            }
+            if launch {
+                self.issue_send_new();
             }
         }
     }
