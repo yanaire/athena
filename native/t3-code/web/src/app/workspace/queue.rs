@@ -19,8 +19,16 @@ enum Reveal {
     Loaded,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Save {
+    Idle,
+    Pending,
+    Unconfirmed,
+}
+
 struct Selection {
     target: Target,
+    save: Save,
     abort: Option<AbortHandle>,
     stage: Stage,
 }
@@ -113,6 +121,31 @@ impl Reader {
         visible(p, timeline, run)
     }
 
+    pub fn saving(&self) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|row| row.save == Save::Pending)
+    }
+
+    // The original edit stays only on this selection, never in storage or
+    // a separate retry buffer. Once retain() discards it, even the same
+    // message ID reappearing cannot bring it back on a late reply.
+    pub fn finish_save(&mut self, props: &Props, timeline: &Timeline, confirmed: bool) {
+        self.retain(props, timeline);
+        let Some(row) = self
+            .selected
+            .as_mut()
+            .filter(|row| row.save == Save::Pending)
+        else {
+            return;
+        };
+        if confirmed {
+            self.clear();
+        } else {
+            row.save = Save::Unconfirmed;
+        }
+    }
+
     pub fn clear(&mut self) {
         self.selected = None;
         self.reveal = None;
@@ -175,6 +208,9 @@ impl Reader {
     ) -> Option<Value> {
         let p = ctx.props();
         self.retain(p, timeline);
+        if self.saving() {
+            return None;
+        }
         match command {
             Command::Open { target, latest } => {
                 if self.editing()
@@ -188,6 +224,7 @@ impl Reader {
                 self.reveal = Some(Reveal::Requested);
                 self.selected = Some(Selection {
                     target: *target,
+                    save: Save::Idle,
                     abort: None,
                     stage: Stage::Ready(preview, Some(draft)),
                 });
@@ -208,6 +245,7 @@ impl Reader {
                 let (abort, registration) = AbortHandle::new_pair();
                 self.selected = Some(Selection {
                     target: (*target).clone(),
+                    save: Save::Idle,
                     abort: Some(abort),
                     stage: Stage::Loading,
                 });
@@ -250,8 +288,12 @@ impl Reader {
                         if draft.as_deref().is_some_and(|text| can_save(preview, text)) =>
                     {
                         // Omitted attachments remain unchanged on this RPC.
-                        let edit = json!({"type":"queued-run.edit","runId":row.target.run,"text":draft.take()?});
-                        self.clear();
+                        let edit = json!({"type":"queued-run.edit","runId":row.target.run,"text":draft.as_deref()?});
+                        if row.target.visible() {
+                            row.save = Save::Pending;
+                        } else {
+                            self.clear();
+                        }
                         return Some(edit);
                     }
                     _ => {}
@@ -320,7 +362,10 @@ impl Reader {
                     </ul>
                 }
                 if let Some(text)=draft{
-                    <button type="button" disabled={waiting||!can_save(preview,text)}
+                    if selection.save==Save::Unconfirmed {
+                        <p role="alert">{"저장 여부를 확인하지 못했어요. 대기열 원문을 확인한 뒤 필요하면 다시 저장하세요."}</p>
+                    }
+                    <button type="button" aria-busy={self.saving().to_string()} disabled={waiting||!can_save(preview,text)}
                         onkeydown={Callback::from(|e:KeyboardEvent|{
                             if matches!(e.key().as_str(),"Enter"|" ") &&
                                 (keyboard::reserved(&e)||e.repeat()||e.alt_key()||e.ctrl_key()||e.meta_key()||e.shift_key()){
@@ -334,7 +379,7 @@ impl Reader {
                 }
             </>},
           }}
-          <button type="button" class="subtle" onclick={link.callback(|_|Action::Queue(Command::Close))}>{if self.editing(){"수정 취소"}else{"원문 닫기"}}</button>
+          <button type="button" class="subtle" disabled={self.saving()} onclick={link.callback(|_|Action::Queue(Command::Close))}>{if self.editing(){"수정 취소"}else{"원문 닫기"}}</button>
         </section>}
     }
 

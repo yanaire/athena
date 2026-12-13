@@ -11,6 +11,7 @@ import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
 import { testQueueEdit } from "./queue-edit.mjs";
 import { testQueueDetail } from "./queue-detail.mjs";
+import { testQueueRetry } from "./queue-retry.mjs";
 import { testQueueResume } from "./queue-resume.mjs";
 import { testStash } from "./stash.mjs";
 import { testSidebarSearch } from "./sidebar-search.mjs";
@@ -136,6 +137,7 @@ try {
       if (_tag === "Ack") return events.emit("ack:" + packet.requestId);
       if (_tag !== "Request") return;
       requests.push({ tag, type: payload?.type });
+      const delayedEdit = queue.delayEdit && tag === "orchestration.dispatchCommand" && payload.type === "queued-run.edit";
       const resume = tag === "orchestration.dispatchCommand" && payload.type === "queue.resume";
       if (tag === "orchestration.dispatchCommand" && payload.type?.startsWith("queued-run."))
         events.emit("queue-item", payload);
@@ -143,10 +145,10 @@ try {
       const diff = ["workspace.listFolders", "workspace.taskFolder", "review.getDiffPreview", "review.getBranchCommits"].includes(tag);
       if (tag === "review.getDiffPreview") previews.push(payload);
       const closing = tag === "terminal.close";
-      if (tag === "server.updateSettings" || resume || detail || diff || closing) {
+      if (tag === "server.updateSettings" || resume || detail || diff || closing || delayedEdit) {
         const finish = (exit) => ws.send(JSON.stringify({ _tag: "Exit", requestId, exit }));
-        return events.emit(closing ? "terminal-close" : diff ? "diff:" + tag : detail ? "queue-detail" : resume ? "queue-resume" : "favorite", {
-          payload,
+        return events.emit(delayedEdit ? "queue-edit-reply" : closing ? "terminal-close" : diff ? "diff:" + tag : detail ? "queue-detail" : resume ? "queue-resume" : "favorite", {
+          payload, ...(delayedEdit && { disconnect: () => ws.close() }),
           ok: (value) => finish({ _tag: "Success", value }),
           fail: (message = "rejected") => finish({ _tag: "Failure", cause: [{error:{message}}] }),
         });
@@ -617,6 +619,10 @@ try {
   assert.match(proposals[0], /제안/);
   console.log("OK  Guest composer: IME never submits, owner review queue limit still applies");
   await testSidebarTime({ page, origin, thread, other, streams, composer, messages, requests });
+  // The final queue fixture also needs the installed timer to cross the RPC deadline.
+  await testQueueRetry({
+    page, origin, composer, thread, queue, streams, next, requests, messages, permissions, config, pages, grants,
+  });
   check();
 } finally {
   await browser.close();

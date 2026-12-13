@@ -66,6 +66,7 @@ pub(super) enum Action {
     Uploaded(Result<Vec<Value>, String>),
     Command(Value),
     Queue(queue::Command),
+    QueueSaved(bool),
     ResumeQueue,
     Resumed(Reply),
     ResumeRefreshTimeout(i64),
@@ -149,13 +150,22 @@ impl Chat {
         if !props.session.operate() || props.thread.is_empty() || self.waiting {
             return;
         }
-        self.queued.clear();
+        let save = input["type"] == "queued-run.edit" && self.queued.saving();
+        if !save {
+            self.queued.clear();
+        }
         self.draft.picker.cancel();
         self.waiting = true;
         let api = props.session.bus.clone();
         let target = props.thread.clone();
-        ctx.link()
-            .send_future(async move { Action::Reply(api.command(&target, input).await) });
+        ctx.link().send_future(async move {
+            let result = api.command(&target, input).await;
+            if save {
+                Action::QueueSaved(result.is_ok())
+            } else {
+                Action::Reply(result)
+            }
+        });
     }
     fn can_open_queue_edit(&self) -> bool {
         !self.waiting
@@ -594,6 +604,10 @@ impl Component for Chat {
                 {
                     let _ = field.focus();
                 }
+            }
+            Action::QueueSaved(confirmed) => {
+                self.waiting = false;
+                self.queued.finish_save(props, &self.timeline, confirmed);
             }
             Action::ResumeQueue => {
                 // Only a fresh activation of the explicit button may release

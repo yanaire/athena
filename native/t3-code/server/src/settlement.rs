@@ -138,6 +138,10 @@ pub(crate) fn organize(t: &mut Value, kind: &str, input: &Value, now: Value) -> 
         }
         "thread.active.reorder" => {
             ensure!(
+                t["archivedAt"].is_null(),
+                "Cannot reorder an archived conversation"
+            );
+            ensure!(
                 t["pinnedAt"].is_null() && t["settledOverride"] != "settled",
                 "Reorder an active conversation"
             );

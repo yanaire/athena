@@ -26,8 +26,20 @@ enum Version {
     Missing(i64, Option<String>),
     Visible {
         edited: Option<String>,
-        files: Vec<(String, String, u64)>,
+        source: String,
+        files: Vec<FileIdentity>,
     },
+}
+
+// Match the five fields validated by db::queue::validate_message. Neither
+// download URLs nor access grants belong in an edit or in the rendered UI.
+#[derive(Clone, PartialEq)]
+struct FileIdentity {
+    id: String,
+    name: String,
+    size: u64,
+    kind: Option<String>,
+    mime: Option<String>,
 }
 
 pub struct Preview {
@@ -130,14 +142,17 @@ impl Target {
         let mut files = Vec::with_capacity(items.len());
         for item in items {
             let id = item["id"].as_str().filter(|id| !id.is_empty())?;
-            files.push((
-                id.to_owned(),
-                s(item, "name").to_owned(),
-                item["sizeBytes"].as_u64()?,
-            ));
+            files.push(FileIdentity {
+                id: id.to_owned(),
+                name: s(item, "name").to_owned(),
+                size: item["sizeBytes"].as_u64()?,
+                kind: item["type"].as_str().map(str::to_owned),
+                mime: item["mimeType"].as_str().map(str::to_owned),
+            });
         }
         let version = Version::Visible {
             edited: msg["updatedAt"].as_str().map(str::to_owned),
+            source: s(msg, "creationSource").to_owned(),
             files,
         };
         Self::bound(auth, environment, project, thread, timeline, run, version)
@@ -205,6 +220,12 @@ impl Target {
         bind(auth, environment, project, thread, timeline, run).as_ref() == Some(self)
     }
 
+    /// Only loaded rows let the editor revalidate both text and file identity
+    /// after a rejected update without another explicit detail request.
+    pub fn visible(&self) -> bool {
+        matches!(self.version, Version::Visible { .. })
+    }
+
     pub fn unchanged(&self, projection: &Value, preview: &Preview) -> bool {
         match self.version {
             Version::Missing(..) => true,
@@ -235,12 +256,7 @@ impl Target {
         {
             return None;
         }
-        let (text, items) = author_body(
-            msg,
-            &self.thread,
-            &self.run,
-            matches!(self.version, Version::Visible { .. }),
-        )?;
+        let (text, items) = author_body(msg, &self.thread, &self.run, self.visible())?;
         let mut files = Vec::with_capacity(items.len());
         for item in items {
             let name = s(item, "name");
@@ -479,6 +495,8 @@ mod tests {
         let (auth, mut t, detail) = sample();
         t.current = detail;
         t.cursor = None;
+        t.current["messages"][0]["attachments"][0]["type"] = json!("file");
+        t.current["messages"][0]["attachments"][0]["mimeType"] = json!("text/plain");
         let key = Target::for_visible(&auth, "e", "p", "t", &t, &t.current["runs"][0]).unwrap();
         let original = key.extract(&t.current).unwrap();
         let valid = |t: &Timeline| {
@@ -491,6 +509,10 @@ mod tests {
         for (path, v) in [
             ("/messages/0/attachments/0/id", json!("new")),
             ("/messages/0/attachments/0/name", json!("new.txt")),
+            ("/messages/0/attachments/0/sizeBytes", json!(27)),
+            ("/messages/0/attachments/0/type", json!("image")),
+            ("/messages/0/attachments/0/mimeType", json!("text/html")),
+            ("/messages/0/creationSource", json!("mobile")),
             ("/messages/0/text", json!("elsewhere")),
             ("/messages/0/role", json!("assistant")),
             ("/messages/0/createdBy", json!("system")),

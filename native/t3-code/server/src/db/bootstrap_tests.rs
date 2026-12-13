@@ -66,6 +66,57 @@ async fn project_default(ui: &Workspace, selection: &Value) -> Result<()> {
 }
 
 #[tokio::test]
+async fn archive_rejects_a_late_active_reorder_without_changing_the_saved_thread() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut ui = open(root.path())?;
+    let thread = ui.initial()["bootstrapThreadId"].clone();
+    let dispatch = "orchestration.dispatchCommand";
+    let reorder = |key: &str| {
+        json!({"type":"thread.active.reorder",
+        "threadId":thread, "orderKey":key, "commandId":id()})
+    };
+    let first = reorder("a0");
+    let accepted = ui.call(dispatch, first.clone()).await?;
+    // Another window prepared this move before learning about the archive.
+    let late = reorder("a1");
+    archive(&ui).await?;
+    let archived = detail(&ui, &thread).await?;
+    assert!(archived["thread"]["archivedAt"].is_string());
+    assert_eq!(archived["thread"]["activeOrderKey"], "a0");
+
+    for pass in 0..2 {
+        if pass == 1 {
+            ui = reopen(root.path(), ui).await?;
+        }
+        let before = ui.0.database.shell(true)?;
+        let changes = ui.revisions();
+        // A received command can be replayed, but it never executes again.
+        assert_eq!(ui.call(dispatch, first.clone()).await?, accepted);
+        let error = ui.call(dispatch, late.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("archived"), "{error}");
+        assert!(!changes.has_changed()?);
+        assert_eq!(ui.0.database.shell(true)?, before);
+        assert_eq!(detail(&ui, &thread).await?, archived);
+    }
+
+    ui.call(
+        dispatch,
+        json!({"type":"thread.unarchive","threadId":thread,"commandId":id()}),
+    )
+    .await?;
+    assert_eq!(
+        detail(&ui, &thread).await?["thread"]["activeOrderKey"],
+        "a0"
+    );
+    ui.call(dispatch, reorder("a2")).await?;
+    let ui = reopen(root.path(), ui).await?;
+    let restored = detail(&ui, &thread).await?;
+    assert!(restored["thread"]["archivedAt"].is_null());
+    assert_eq!(restored["thread"]["activeOrderKey"], "a2");
+    Ok(())
+}
+
+#[tokio::test]
 async fn bootstrap_model_only_applies_to_new_threads() -> Result<()> {
     let root = tempfile::tempdir()?;
     let ui = open(root.path())?;
