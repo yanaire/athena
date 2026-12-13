@@ -53,6 +53,7 @@ mod flows;
 pub(crate) mod forms;
 mod generation;
 mod metrics;
+mod nav;
 mod peers;
 mod project_scope;
 mod providers;
@@ -324,52 +325,10 @@ impl App {
             return;
         }
         let mut open = true;
-        let size = ctx.content_rect().size();
-        let width = (size.x - 82.).clamp(340., if self.settings.tab == 8 { 954. } else { 820. });
-        let height = (size.y - 143.).clamp(215., 690.);
-        egui::Window::new(crate::locale::tr(
-            // The persisted ID below never depends on the display language.
-            "Athena · Settings",
-            "Athena · 설정",
-        ))
-        .id(egui::Id::new("preferences"))
-        .open(&mut open)
-        .collapsible(false)
-        .anchor(Align2::CENTER_CENTER, vec2(0., 0.))
-        .resizable(false)
-        .show(ctx, |ui| {
-            ui.set_width(width);
-            if matches!(self.settings.tab, 7 | 8 | 11 | 12) {
-                ui.set_height(height + 42.);
+        nav::show(ctx, self.settings.tab, &mut open, |ui, height, next| {
+            if let Some(tab) = next {
+                self.open_settings(tab);
             }
-            ui.horizontal_wrapped(|ui| {
-                for (i, label) in [
-                    crate::locale::tr("General", "일반"),
-                    crate::locale::tr("Project", "프로젝트"),
-                    crate::locale::tr("Providers", "제공자"),
-                    crate::locale::tr("Keyboard shortcuts", "단축키"),
-                    crate::locale::tr("Appearance", "모양"),
-                    crate::locale::tr("Diagnostics", "진단"),
-                    crate::locale::tr("Usage", "사용량"),
-                    crate::locale::tr("Scheduled tasks", "예약 작업"),
-                    crate::locale::tr("Workflows", "워크플로"),
-                    crate::locale::tr("Tools", "도구"),
-                    crate::locale::tr("Connections", "연결"),
-                    crate::locale::tr("Devices", "기기"),
-                    crate::locale::tr("Voice", "음성"),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if ui
-                        .selectable_label(self.settings.tab == i, *label)
-                        .clicked()
-                    {
-                        self.open_settings(i);
-                    }
-                }
-            });
-            ui.separator();
             egui::ScrollArea::vertical()
                 .id_salt((
                     "prefs",

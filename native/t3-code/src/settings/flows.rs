@@ -1,5 +1,6 @@
 use super::forms::{card, date};
 use super::*;
+use crate::locale::{message, tr};
 use std::time::{Duration, Instant};
 
 const EXAMPLE: &str = r#"const { workflow, title, ask, stop } = T3;
@@ -45,7 +46,7 @@ pub struct Flows {
     start_key: String,
     search: String,
     kind: String,
-    result: String,
+    result: Option<(&'static str, &'static str)>,
     refreshed: Option<Instant>,
 }
 impl Flows {
@@ -55,14 +56,14 @@ impl Flows {
 }
 fn status(s: &str) -> (&'static str, egui::Color32) {
     match s {
-        "running" => ("실행 중", accent()),
-        "completed" => ("완료", success()),
-        "paused" => ("일시 정지", error_color()),
-        "skipped" => ("건너뜀", muted()),
-        "waiting" => ("대기 중", accent()),
-        "failed" => ("실패", error_color()),
-        "cancelled" => ("취소됨", muted()),
-        _ => ("중지됨", muted()),
+        "running" => (tr("Running", "실행 중"), accent()),
+        "completed" => (tr("Completed", "완료"), success()),
+        "paused" => (tr("Paused", "일시 정지"), error_color()),
+        "skipped" => (tr("Skipped", "건너뜀"), muted()),
+        "waiting" => (tr("Waiting", "대기 중"), accent()),
+        "failed" => (tr("Failed", "실패"), error_color()),
+        "cancelled" => (tr("Canceled", "취소됨"), muted()),
+        _ => (tr("Stopped", "중지됨"), muted()),
     }
 }
 fn small_json(ui: &mut Ui, value: &Value) {
@@ -147,11 +148,13 @@ impl App {
             Job::DefinitionAction => {
                 f.removed = false;
                 if rows(&data, "problems").is_empty() {
-                    f.result = "변경 사항을 적용했습니다.".into();
+                    f.result = Some(("Changes applied.", "변경 사항을 적용했습니다."));
                     f.editing = false;
                 } else {
-                    f.result =
-                        "파일을 저장했습니다. 오류가 해결될 때까지 이전 정의로 실행합니다.".into();
+                    f.result = Some((
+                        "File saved. The previous definition stays in use until you fix the errors.",
+                        "파일을 저장했습니다. 오류가 해결될 때까지 이전 정의로 실행합니다.",
+                    ));
                 }
                 self.refresh_flows(true);
             }
@@ -191,7 +194,7 @@ impl App {
                 &self.config,
                 "workflowsEnabled",
                 &mut enabled,
-                "워크플로 실행 허용",
+                tr("Enable workflows", "워크플로 실행 허용"),
             ) {
                 self.load(
                     Job::Settings,
@@ -200,13 +203,19 @@ impl App {
                 );
             }
             if button(ui, Icon::Refresh, "", false)
-                .on_hover_text("새로 고침")
+                .on_hover_text(tr("Refresh", "새로 고침"))
                 .clicked()
             {
                 self.refresh_flows(true);
             }
             if !enabled {
-                caption(ui, "기존 실행과 트리거는 활성화할 때까지 대기합니다.");
+                caption(
+                    ui,
+                    tr(
+                        "Existing runs and triggers stay on hold until workflows are enabled.",
+                        "기존 실행과 트리거는 활성화할 때까지 대기합니다.",
+                    ),
+                );
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -217,11 +226,11 @@ impl App {
                     .filter(|r| r["status"] == "paused")
                     .count();
             for (i, title) in [
-                "전체 실행".into(),
-                format!("확인 필요 {count}"),
-                "시작".into(),
-                "정의 파일".into(),
-                "저장소".into(),
+                tr("All runs", "전체 실행").into(),
+                message!("Needs you {count}", "확인 필요 {count}"),
+                tr("Start", "시작").into(),
+                tr("Definitions", "정의 파일").into(),
+                tr("Store", "저장소").into(),
             ]
             .into_iter()
             .enumerate()
@@ -229,7 +238,7 @@ impl App {
                 if ui.selectable_label(f.section == i, title).clicked() {
                     f.section = i;
                     f.selected = None;
-                    f.result.clear();
+                    f.result = None;
                 }
             }
         });
@@ -248,8 +257,14 @@ impl App {
     fn flow_start(&mut self, ui: &mut Ui, enabled: bool) {
         let f = &mut self.settings.flows;
         if rows(&f.list, "workflows").is_empty() {
-            heading(ui, "등록된 워크플로가 없습니다");
-            if ui.button("예제로 정의 만들기").clicked() {
+            heading(
+                ui,
+                tr("No workflows registered", "등록된 워크플로가 없습니다"),
+            );
+            if ui
+                .button(tr("Create an example definition", "예제로 정의 만들기"))
+                .clicked()
+            {
                 f.section = 3;
                 f.editing = true;
                 f.name = "review.ts".into();
@@ -257,7 +272,7 @@ impl App {
             }
             return;
         }
-        heading(ui, "실행할 워크플로");
+        heading(ui, tr("Choose a workflow", "실행할 워크플로"));
         for def in rows(&f.list, "workflows") {
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -282,19 +297,19 @@ impl App {
             });
         }
         if !f.workflow.is_empty() {
-            caption(ui, "입력값");
+            caption(ui, tr("Payload", "입력값"));
             let payload = edit_json(ui, &mut f.payload, 3);
             let mut start = None;
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut f.start_key)
-                        .hint_text("중복 방지 키 · 선택 사항")
+                        .hint_text(tr("Idempotency key (optional)", "중복 방지 키 · 선택 사항"))
                         .desired_width(278.),
                 );
                 if ui
                     .add_enabled(
                         enabled && payload.is_some() && !self.jobs.busy(Job::FlowAction),
-                        egui::Button::new("실행 시작"),
+                        egui::Button::new(tr("Start run", "실행 시작")),
                     )
                     .clicked()
                 {
@@ -310,11 +325,17 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{}  /  {}", s(hook, "workflow"), s(hook, "name")));
                 if let Some(url) = hook["url"].as_str() {
-                    if ui.button("웹훅 URL 복사").clicked() {
+                    if ui.button(tr("Copy webhook URL", "웹훅 URL 복사")).clicked() {
                         ui.ctx().copy_text(url.to_owned());
                     }
                 } else {
-                    caption(ui, "예약 작업에서 로컬 수신을 켜세요.");
+                    caption(
+                        ui,
+                        tr(
+                            "Turn on the local listener in Scheduled tasks.",
+                            "예약 작업에서 로컬 수신을 켜세요.",
+                        ),
+                    );
                 }
             });
         }
@@ -323,8 +344,8 @@ impl App {
     fn flow_definitions(&mut self, ui: &mut Ui) {
         let f = &mut self.settings.flows;
         caption(ui, s(&f.definitions, "directory"));
-        if !f.result.is_empty() {
-            ui.label(&f.result);
+        if let Some((en, ko)) = f.result {
+            ui.label(tr(en, ko));
         }
         for problem in rows(&f.definitions, "problems") {
             ui.colored_label(
@@ -335,20 +356,24 @@ impl App {
         if !f.editing {
             ui.horizontal_wrapped(|ui| {
                 if f.definitions["single"] != true
-                    && button(ui, Icon::Plus, "새 정의", false).clicked()
+                    && button(ui, Icon::Plus, tr("New definition", "새 정의"), false).clicked()
                 {
                     f.name.clear();
                     f.source.clear();
                     f.editing = true;
                     f.removed = false;
-                    f.result.clear();
+                    f.result = None;
                 }
-                if f.definitions["single"] != true && ui.button("승인 예제 열기").clicked() {
+                if f.definitions["single"] != true
+                    && ui
+                        .button(tr("Open approval example", "승인 예제 열기"))
+                        .clicked()
+                {
                     f.name = "review.ts".into();
                     f.source = EXAMPLE.into();
                     f.editing = true;
                     f.removed = false;
-                    f.result.clear();
+                    f.result = None;
                 }
             });
             for file in rows(&f.definitions, "files") {
@@ -360,7 +385,7 @@ impl App {
                                 f.source = s(file, "source").into();
                                 f.editing = true;
                                 f.removed = false;
-                                f.result.clear();
+                                f.result = None;
                             }
                             for name in rows(file, "workflows") {
                                 chip(ui, name.as_str().unwrap_or_default(), accent());
@@ -382,7 +407,7 @@ impl App {
             if ui
                 .add_enabled(
                     !busy && !f.name.trim().is_empty(),
-                    egui::Button::new("파일 저장"),
+                    egui::Button::new(tr("Save file", "파일 저장")),
                 )
                 .clicked()
             {
@@ -391,28 +416,34 @@ impl App {
                     json!({"name":f.name,"source":f.source}),
                 ));
             }
-            if ui.button("목록으로").clicked() {
+            if ui.button(tr("Back to the list", "목록으로")).clicked() {
                 f.editing = false;
             }
             if rows(&f.definitions, "files")
                 .iter()
                 .any(|v| v["name"] == f.name)
-                && ui.button("삭제").clicked()
+                && ui.button(tr("Delete", "삭제")).clicked()
             {
                 f.removed = true;
             }
             if f.removed {
-                if ui.button("영구 삭제 확인").clicked() {
+                if ui
+                    .button(tr("Delete permanently", "영구 삭제 확인"))
+                    .clicked()
+                {
                     action = Some(("workflows.deleteDefinition", json!({"name":f.name})));
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     f.removed = false;
                 }
             }
         });
         caption(
             ui,
-            "정의에 포함된 트리거는 저장 후 활성화됩니다. 신뢰하는 코드만 사용하세요.",
+            tr(
+                "Triggers become active after you save. Only use code you trust.",
+                "정의에 포함된 트리거는 저장 후 활성화됩니다. 신뢰하는 코드만 사용하세요.",
+            ),
         );
         ui.add(
             egui::TextEdit::multiline(&mut f.source)
@@ -427,7 +458,7 @@ impl App {
 
     fn flow_store(&mut self, ui: &mut Ui) {
         let f = &mut self.settings.flows;
-        heading(ui, "공유 값");
+        heading(ui, tr("Shared values", "공유 값"));
         if let Some(values) = f.store.as_object() {
             ui.horizontal_wrapped(|ui| {
                 for (key, v) in values {
@@ -439,14 +470,14 @@ impl App {
                 }
             });
         }
-        ui.add(egui::TextEdit::singleline(&mut f.store_key).hint_text("저장 키"));
+        ui.add(egui::TextEdit::singleline(&mut f.store_key).hint_text(tr("Store key", "저장 키")));
         let value = edit_json(ui, &mut f.store_value, 6);
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     !f.store_key.is_empty() && value.is_some(),
-                    egui::Button::new("값 저장"),
+                    egui::Button::new(tr("Save value", "값 저장")),
                 )
                 .clicked()
             {
@@ -455,14 +486,17 @@ impl App {
                     json!({"key":f.store_key,"value":value}),
                 ));
             }
-            if f.store.get(&f.store_key).is_some() && ui.button("삭제").clicked() {
+            if f.store.get(&f.store_key).is_some() && ui.button(tr("Delete", "삭제")).clicked() {
                 f.removing_key = true;
             }
             if f.removing_key {
-                if ui.button("키 삭제 확인").clicked() {
+                if ui
+                    .button(tr("Confirm key deletion", "키 삭제 확인"))
+                    .clicked()
+                {
                     action = Some(("workflows.storeDelete", json!({"key":f.store_key})));
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     f.removing_key = false;
                 }
             }
@@ -477,18 +511,25 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut f.search)
-                    .hint_text("워크플로, 실행 제목, 태그 검색")
+                    .hint_text(tr(
+                        "Search workflows, run titles or tags",
+                        "워크플로, 실행 제목, 태그 검색",
+                    ))
                     .desired_width(272.),
             );
             if f.section == 1 {
                 egui::ComboBox::from_id_salt("question-kind")
                     .selected_text(if f.kind.is_empty() {
-                        "모든 질문"
+                        tr("All kinds", "모든 질문")
                     } else {
                         &f.kind
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut f.kind, String::new(), "모든 질문");
+                        ui.selectable_value(
+                            &mut f.kind,
+                            String::new(),
+                            tr("All kinds", "모든 질문"),
+                        );
                         for definition in rows(&f.list, "workflows") {
                             for kind in rows(definition, "asks") {
                                 ui.selectable_value(
@@ -520,11 +561,14 @@ impl App {
         if items.is_empty() {
             card(ui, |ui| {
                 ui.strong(if f.section == 1 {
-                    "확인이 필요한 실행이 없습니다"
+                    tr(
+                        "No runs need your attention",
+                        "확인이 필요한 실행이 없습니다",
+                    )
                 } else {
-                    "해당하는 실행이 없습니다"
+                    tr("No matching runs", "해당하는 실행이 없습니다")
                 });
-                if ui.button("워크플로 시작").clicked() {
+                if ui.button(tr("Start a workflow", "워크플로 시작")).clicked() {
                     f.section = 2;
                 }
             });
@@ -550,7 +594,7 @@ impl App {
                             ),
                         );
                         if run["retired"] == true {
-                            chip(ui, "버전 없음", error_color());
+                            chip(ui, tr("Version unavailable", "버전 없음"), error_color());
                         }
                         for t in rows(&run, "tags") {
                             chip(ui, t.as_str().unwrap_or(""), muted());
@@ -560,7 +604,8 @@ impl App {
                         let p = &run["progress"];
                         caption(
                             ui,
-                            &format!(
+                            &message!(
+                                "Completed: {}  ·  Failed: {}     {}    {}",
                                 "완료 {}  ·  실패 {}     {}    {}",
                                 p["done"],
                                 p["failed"],
@@ -581,7 +626,7 @@ impl App {
     }
 
     fn flow_detail(&mut self, ui: &mut Ui) {
-        if button(ui, Icon::Back, "실행 목록", false).clicked() {
+        if button(ui, Icon::Back, tr("Back to the list", "실행 목록"), false).clicked() {
             self.settings.flows.selected = None;
             return;
         }
@@ -597,17 +642,23 @@ impl App {
             ui.heading(s(run, "title"));
             let (label, color) = status(s(run, "status"));
             chip(ui, label, color);
-            if run["status"] == "paused" && ui.button("다시 시도").clicked() {
+            if run["status"] == "paused" && ui.button(tr("Resume", "다시 시도")).clicked() {
                 action = Some(("workflows.resume", json!({"runId":key})));
             }
-            if run["endedAt"].is_null() && ui.button("실행 취소").clicked() {
+            if run["endedAt"].is_null() && ui.button(tr("Cancel run", "실행 취소")).clicked() {
                 self.settings.flows.cancel = true;
             }
             if self.settings.flows.cancel {
-                if ui.button("하위 실행도 모두 중지").clicked() {
+                if ui
+                    .button(tr(
+                        "Stop this run and all child runs",
+                        "하위 실행도 모두 중지",
+                    ))
+                    .clicked()
+                {
                     action = Some(("workflows.cancel", json!({"runId":key})));
                 }
-                if ui.button("계속 실행").clicked() {
+                if ui.button(tr("Keep running", "계속 실행")).clicked() {
                     self.settings.flows.cancel = false;
                 }
             }
@@ -616,7 +667,10 @@ impl App {
             ui.label(text);
         }
         if run["resumesAt"].is_string() {
-            caption(ui, &format!("다음 시도  {}", date(&run["resumesAt"])));
+            caption(
+                ui,
+                &message!("Next attempt  {}", "다음 시도  {}", date(&run["resumesAt"])),
+            );
         }
         for q in rows(&detail, "questions") {
             ui.push_id(s(q,"name"),|ui|card(ui,|ui|{
@@ -638,18 +692,18 @@ impl App {
                     if c["description"].is_string(){caption(ui,s(c,"description"));}
                 }
                 if q["name"]==f.question{
-                    ui.add(egui::TextEdit::singleline(&mut f.reason).desired_width(330.).hint_text(if reason{"사유를 입력하세요"}else{"사유 · 선택 사항"}));
+                    ui.add(egui::TextEdit::singleline(&mut f.reason).desired_width(330.).hint_text(if reason{tr("Enter a reason", "사유를 입력하세요")}else{tr("Reason (optional)", "사유 · 선택 사항")}));
                 }
                 ui.horizontal(|ui|{
                     let valid=q["name"]==f.question&&(!reason||!f.reason.trim().is_empty());
-                    if ui.add_enabled(valid&&!self.jobs.busy(Job::FlowAction),egui::Button::new("답변 제출")).clicked(){
+                    if ui.add_enabled(valid&&!self.jobs.busy(Job::FlowAction),egui::Button::new(tr("Submit answer", "답변 제출"))).clicked(){
                         action=Some(("workflows.answer",json!({"runId":key,"name":q["name"],"choice":f.choice,"reason":f.reason})));
                     }
-                    if ui.button("질문 철회").clicked(){action=Some(("workflows.withdraw",json!({"runId":key,"name":q["name"]})));}
+                    if ui.button(tr("Withdraw question", "질문 철회")).clicked(){action=Some(("workflows.withdraw",json!({"runId":key,"name":q["name"]})));}
                 });
             }));
         }
-        heading(ui, "실행 단계");
+        heading(ui, tr("Steps", "실행 단계"));
         for step in rows(&detail, "steps") {
             ui.push_id(s(step, "name"), |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -658,7 +712,8 @@ impl App {
                     ui.strong(s(step, "name"));
                     caption(
                         ui,
-                        &format!(
+                        &message!(
+                            "{}  ·  Attempts: {}  ·  {}",
                             "{}  ·  {}회  ·  {}",
                             s(step, "kind"),
                             step["attempts"],
@@ -666,7 +721,7 @@ impl App {
                         ),
                     );
                     if let Some(thread) = step["threadId"].as_str()
-                        && ui.button("대화 열기").clicked()
+                        && ui.button(tr("Open thread", "대화 열기")).clicked()
                     {
                         if let Some(t) = rows(&self.shell, "threads")
                             .iter()
@@ -675,13 +730,21 @@ impl App {
                             self.settings.visible = false;
                             self.switch(s(t, "projectId").into(), thread.into());
                         } else {
-                            self.error =
-                                Some("현재 프로젝트 목록에 에이전트 대화가 없습니다.".into());
+                            self.error = Some(
+                                tr(
+                                    "The agent thread is not in the current project list.",
+                                    "현재 프로젝트 목록에 에이전트 대화가 없습니다.",
+                                )
+                                .into(),
+                            );
                         }
                     }
                 });
                 if !step["result"].is_null() {
-                    ui.collapsing("단계 결과", |ui| small_json(ui, &step["result"]));
+                    // Keep the existing fold open across a language switch.
+                    egui::CollapsingHeader::new(tr("Step result", "단계 결과"))
+                        .id_salt("단계 결과")
+                        .show(ui, |ui| small_json(ui, &step["result"]));
                 }
                 if let Some(detail) = step["detail"].as_str() {
                     caption(ui, detail);
@@ -689,7 +752,10 @@ impl App {
                 if step["kind"] == "wait" && step["status"] == "running" {
                     let payload = edit_json(ui, &mut self.settings.flows.payload, 2);
                     if ui
-                        .add_enabled(payload.is_some(), egui::Button::new("신호 보내기"))
+                        .add_enabled(
+                            payload.is_some(),
+                            egui::Button::new(tr("Send signal", "신호 보내기")),
+                        )
                         .clicked()
                     {
                         action = Some((
@@ -702,14 +768,18 @@ impl App {
         }
         for child in rows(&detail, "children") {
             if ui
-                .link(format!("하위 실행  {}", s(child, "title")))
+                .link(message!(
+                    "Child run  {}",
+                    "하위 실행  {}",
+                    s(child, "title")
+                ))
                 .clicked()
             {
                 self.select_flow(s(child, "runId"));
             }
         }
         if !run["result"].is_null() {
-            heading(ui, "최종 결과");
+            heading(ui, tr("Final result", "최종 결과"));
             small_json(ui, &run["result"]);
         }
         if let Some((method, input)) = action {
