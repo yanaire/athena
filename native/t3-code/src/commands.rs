@@ -410,6 +410,34 @@ fn fits(binding: &Value, key: &str, m: Modifiers, requires_modifier: bool) -> bo
         && m.shift == (rule["shiftKey"] == true || shifted_send)
 }
 
+// consume_key(COMMAND, O) ignores extra Shift/Alt. Leave those chords
+// intact for the configured bindings (notably chat.new on Mod+Shift+O).
+fn take_folder_key(events: &mut Vec<egui::Event>) -> Option<bool> {
+    let mut open = None;
+    let mut presses = 0;
+    events.retain(|event| {
+        if let egui::Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            repeat,
+            ..
+        } = event
+        {
+            presses += 1;
+            if *key == Key::O
+                && modifiers.matches_exact(Modifiers::COMMAND)
+                && !(modifiers.ctrl && modifiers.mac_cmd)
+            {
+                open = Some(!repeat);
+                return false;
+            }
+        }
+        true
+    });
+    open.map(|fresh| fresh && presses == 1)
+}
+
 fn queue_owns_enter(detail: &Value) -> bool {
     rows(detail, "runs").iter().any(|run| {
         run["status"] == "queued"
@@ -762,8 +790,10 @@ impl App {
             }
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
-            self.pick_folder();
+        if let Some(open) = ctx.input_mut(|i| take_folder_key(&mut i.events)) {
+            if open && ctx.input(|i| i.focused) {
+                self.pick_folder();
+            }
             return;
         }
         // The focused editor owns Mod+S. A modified but unfocused file must
@@ -1545,6 +1575,41 @@ mod palette_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_folder_does_not_steal_new_thread_or_modified_o() {
+        let key = |modifiers, pressed, repeat| egui::Event::Key {
+            key: Key::O,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers,
+        };
+        for cmd in [
+            Modifiers::COMMAND | Modifiers::CTRL,
+            Modifiers::COMMAND | Modifiers::MAC_CMD,
+        ] {
+            for extra in [
+                Modifiers::ALT,
+                Modifiers::SHIFT,
+                Modifiers::ALT | Modifiers::SHIFT,
+            ] {
+                let chord = key(cmd | extra, true, false);
+                let mut events = vec![chord.clone(), key(cmd, false, false)];
+                assert_eq!(take_folder_key(&mut events), None);
+                assert_eq!(events.len(), 2);
+                let mut mixed = vec![key(cmd, true, false), chord.clone()];
+                assert_eq!(take_folder_key(&mut mixed), Some(false));
+                assert_eq!(mixed, vec![chord]);
+            }
+            for repeat in [true, false] {
+                let release = key(cmd, false, false);
+                let mut events = vec![key(cmd, true, repeat), release.clone()];
+                assert_eq!(take_folder_key(&mut events), Some(!repeat));
+                assert_eq!(events, vec![release]);
+            }
+        }
+    }
 
     #[test]
     fn only_the_visible_permission_anchor_can_consume_the_current_pass() {
