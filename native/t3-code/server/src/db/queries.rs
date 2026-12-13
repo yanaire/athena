@@ -166,6 +166,15 @@ impl Database {
                 let mut counts = BTreeMap::<String, usize>::new();
                 let mut rows = Vec::new();
                 for row in threads.iter().filter(|r| eligible(input, r)) {
+                    // Match ProjectionStore.listOlderSettledThreads before both counts and
+                    // pagination. The home list applies its own workflow-step filter later.
+                    if row["settledOverride"] != "settled"
+                        || row["lineage"]["relationshipToParent"] == "subagent"
+                        || row["lineage"]["sideChat"] == true
+                        || row["delegatedFrom"].is_object()
+                    {
+                        continue;
+                    }
                     let Some(at) = row["settledAt"].as_str() else {
                         continue;
                     };

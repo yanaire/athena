@@ -42,6 +42,9 @@ jobs:
       - name: Test persisted workflow runs through the real local host
         if: ${{ !cancelled() }}
         run: cargo +1.100.1 test --locked -p t3-server --test workflows --all-features
+      - name: Test standalone Rust mobile state core
+        if: ${{ !cancelled() }}
+        run: cargo +1.100.1 test --manifest-path mobile/Cargo.toml --locked --offline
       - name: Test native application widgets
         if: ${{ !cancelled() }}
         run: cargo +1.100.1 test --locked -p t3-code --bin t3-code --all-features
