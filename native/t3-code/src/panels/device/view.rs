@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::tr;
 use egui::{ColorImage, Pos2, Rect, Sense, TextureHandle, TextureOptions};
 use std::{sync::Arc, time::Instant};
 use tokio::sync::{mpsc, watch};
@@ -7,6 +8,25 @@ struct FrameData {
     image: ColorImage,
     png: Vec<u8>,
 }
+// Local notices follow the current UI language. Messages from a device or
+// the host are opaque, even when completely identical to a local notice.
+enum Failure {
+    Busy,
+    Message(String),
+}
+
+impl Failure {
+    fn label(&self) -> &str {
+        match self {
+            Self::Busy => tr(
+                "The device is still processing a previous action.",
+                "기기에서 이전 동작을 처리하고 있습니다.",
+            ),
+            Self::Message(text) => text,
+        }
+    }
+}
+
 pub(super) struct View {
     pub session: Value,
     input: mpsc::Sender<Value>,
@@ -16,7 +36,7 @@ pub(super) struct View {
     latest: Option<Arc<FrameData>>,
     gesture: Option<(Pos2, Instant)>,
     text: String,
-    error: String,
+    error: Option<Failure>,
     paused: watch::Sender<bool>,
 }
 impl View {
@@ -98,13 +118,13 @@ impl View {
             latest: None,
             gesture: None,
             text: String::new(),
-            error: String::new(),
+            error: None,
             paused,
         }
     }
     fn dispatch(&mut self, v: Value) {
         if self.input.try_send(v).is_err() {
-            self.error = "기기에서 이전 동작을 처리하고 있습니다.".into();
+            self.error = Some(Failure::Busy);
         }
     }
     pub fn ready(&self) -> bool {
@@ -128,42 +148,60 @@ impl View {
                     self.latest = Some(frame);
                 }
                 Err(e) => {
-                    self.error = e;
+                    self.error = Some(Failure::Message(e));
                     self.texture = None;
                 }
             }
         }
         while let Ok(e) = self.results.try_recv() {
-            self.error = e;
+            self.error = Some(Failure::Message(e));
         }
     }
     pub fn paint(&mut self, ui: &mut Ui) {
         self.read(ui.ctx());
-        if !self.error.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                if button(ui, Icon::Close, "", false).clicked() {
-                    self.error.clear();
-                }
-                ui.colored_label(error_color(), &self.error);
-            });
+        if let Some(label) = self
+            .error
+            .as_ref()
+            .map(Failure::label)
+            .filter(|s| !s.is_empty())
+        {
+            let dismiss = ui
+                .horizontal_wrapped(|ui| {
+                    let clicked = button(ui, Icon::Close, "", false).clicked();
+                    if !clicked {
+                        ui.colored_label(error_color(), label);
+                    }
+                    clicked
+                })
+                .inner;
+            if dismiss {
+                self.error = None;
+            }
         }
         let paused = *self.paused.borrow();
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button(if paused { "재생" } else { "일시 정지" })
+                .button(if paused {
+                    tr("Resume", "재생")
+                } else {
+                    tr("Pause", "일시 정지")
+                })
                 .clicked()
             {
                 self.paused.send_replace(!paused);
             }
             if ui
-                .add_enabled(self.ready(), egui::Button::new("화면 복사"))
+                .add_enabled(
+                    self.ready(),
+                    egui::Button::new(tr("Copy image", "화면 복사")),
+                )
                 .clicked()
                 && let Some(frame) = &self.latest
             {
                 ui.ctx().copy_image(frame.image.clone());
             }
             if ui
-                .add_enabled(self.ready(), egui::Button::new("PNG 저장"))
+                .add_enabled(self.ready(), egui::Button::new(tr("Save PNG", "PNG 저장")))
                 .clicked()
                 && let Some(frame) = &self.latest
                 && let Some(path) = rfd::FileDialog::new()
@@ -172,7 +210,7 @@ impl View {
                     .save_file()
                 && let Err(e) = std::fs::write(path, &frame.png)
             {
-                self.error = e.to_string();
+                self.error = Some(Failure::Message(e.to_string()));
             }
             if let Some(t) = &self.texture {
                 ui.small(format!("{} × {}", t.size()[0], t.size()[1]));
@@ -237,10 +275,10 @@ impl View {
         ui.add_enabled_ui(!paused && self.ready(), |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (key, name) in [
-                    ("home", "홈"),
-                    ("back", "뒤로"),
+                    ("home", tr("Home", "홈")),
+                    ("back", tr("Back", "뒤로")),
                     ("enter", "Enter"),
-                    ("delete", "삭제"),
+                    ("delete", tr("Delete", "삭제")),
                 ] {
                     if self.session["platform"] == "ios" && key != "home" {
                         continue;
@@ -253,12 +291,12 @@ impl View {
             ui.horizontal(|ui| {
                 let input = ui.add(
                     egui::TextEdit::singleline(&mut self.text)
-                        .hint_text("기기에 텍스트 입력")
+                        .hint_text(tr("Enter text for the device", "기기에 텍스트 입력"))
                         .desired_width((ui.available_width() - 56.).max(70.)),
                 );
                 if (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
                     || button(ui, Icon::Send, "", false)
-                        .on_hover_text("기기에 입력")
+                        .on_hover_text(tr("Send to device", "기기에 입력"))
                         .clicked())
                     && !self.text.is_empty()
                 {
@@ -269,3 +307,6 @@ impl View {
         });
     }
 }
+
+#[cfg(test)]
+mod tests;
