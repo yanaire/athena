@@ -42,6 +42,68 @@ fn index(s: &str) -> bool {
 }
 
 pub(super) fn valid(lines: &[&str], path: &str, kind: &str, added: u64, removed: u64) -> bool {
+    check(lines, kind, added, removed, |old, new| {
+        file_name(old, "a/", path, kind == "new") && file_name(new, "b/", path, kind == "deleted")
+    })
+}
+
+// A mode-only, empty or binary file need not have a hunk. Keep this
+// separate from the text-only validator used for folding All files.
+pub(in super::super) fn summary(lines: &[&str], kind: &str, old: &str, new: &str) -> bool {
+    let mut it = lines.iter().copied().peekable();
+    let paired = match kind {
+        "new" => it
+            .next()
+            .and_then(|line| line.strip_prefix("new file mode "))
+            .is_some_and(mode),
+        "deleted" => it
+            .next()
+            .and_then(|line| line.strip_prefix("deleted file mode "))
+            .is_some_and(mode),
+        "change" => {
+            if it.peek().is_some_and(|s| s.starts_with("old mode ")) {
+                if !it
+                    .next()
+                    .and_then(|s| s.strip_prefix("old mode "))
+                    .is_some_and(mode)
+                    || !it
+                        .next()
+                        .and_then(|s| s.strip_prefix("new mode "))
+                        .is_some_and(mode)
+                {
+                    return false;
+                }
+                if it.peek().is_none() {
+                    return true;
+                }
+            }
+            true
+        }
+        _ => false,
+    };
+    if !paired
+        || !it
+            .next()
+            .and_then(|s| s.strip_prefix("index "))
+            .is_some_and(index)
+    {
+        return false;
+    }
+    match it.next() {
+        Some(binary) => {
+            binary == format!("Binary files {old} and {new} differ") && it.next().is_none()
+        }
+        None => matches!(kind, "new" | "deleted"),
+    }
+}
+
+pub(in super::super) fn check(
+    lines: &[&str],
+    kind: &str,
+    added: u64,
+    removed: u64,
+    names: impl FnOnce(&str, &str) -> bool,
+) -> bool {
     if !matches!(kind, "new" | "deleted" | "change") {
         return false;
     }
@@ -73,15 +135,13 @@ pub(super) fn valid(lines: &[&str], path: &str, kind: &str, added: u64, removed:
         }
         it.next();
     }
-    if !it
-        .next()
-        .and_then(|s| s.strip_prefix("--- "))
-        .is_some_and(|s| file_name(s, "a/", path, kind == "new"))
-        || !it
-            .next()
-            .and_then(|s| s.strip_prefix("+++ "))
-            .is_some_and(|s| file_name(s, "b/", path, kind == "deleted"))
-    {
+    let (Some(old), Some(new)) = (
+        it.next().and_then(|s| s.strip_prefix("--- ")),
+        it.next().and_then(|s| s.strip_prefix("+++ ")),
+    ) else {
+        return false;
+    };
+    if !names(old, new) {
         return false;
     }
     // Hunk counts prevent grouping a cut-off body into a seemingly complete file.

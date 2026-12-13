@@ -16,8 +16,10 @@ use std::{
 use t3_server::awareness::{self, Phase};
 
 mod activity;
+mod branch;
 mod card;
 pub(crate) mod chrome;
+mod draft_mark;
 mod folder;
 mod menu;
 pub(crate) mod navigation;
@@ -51,6 +53,7 @@ fn views() -> [(View, &'static str); 7] {
 pub struct Inbox {
     view: View,
     menu: menu::Guard,
+    marks: draft_mark::Marks,
     search: search::Search,
     reveal: reveal::Reveal,
     navigation: Option<navigation::Frame>,
@@ -379,6 +382,7 @@ impl Inbox {
             1 => "1 subagent running".to_owned(),
             _ => format!("{workers} subagents running"),
         };
+        let source = layout.as_ref().and_then(|l| l.branch_source);
         let card = layout.map(|layout| card::Details::new(t, layout, caption, timing));
         let title = title_of(t);
         let tip = [
@@ -389,6 +393,11 @@ impl Inbox {
             &status,
             card.as_ref().map_or("", |c| c.links.as_str()),
             &tags,
+            if card.as_ref().is_some_and(|c| c.unsent) {
+                tr("Unsent draft", "보내지 않은 초안")
+            } else {
+                ""
+            },
         ]
         .into_iter()
         .filter(|line| !line.is_empty())
@@ -408,7 +417,7 @@ impl Inbox {
             workers,
             description: &tip,
         };
-        if let Some(card) = card {
+        let r = if let Some(card) = card {
             card::show(
                 ui,
                 active,
@@ -420,8 +429,8 @@ impl Inbox {
             )
         } else {
             thread_row(ui, ic, title, active, Some(data))
-        }
-        .on_hover_text(tip)
+        };
+        branch::hover(r, tip, source, t)
     }
 }
 
@@ -448,6 +457,7 @@ fn row_release_is_valid(r: &egui::Response) -> bool {
 impl App {
     pub(crate) fn inbox_tick(&mut self, ctx: &Context) {
         self.prepare_inbox_menu();
+        self.reconcile_draft_marks(false);
         if !self.archived || self.hidden {
             self.inbox.clear_archive_search(ctx);
         }
@@ -529,8 +539,10 @@ impl App {
             self.inbox.row(ui, t, tid == self.thread)
         } else {
             let query = self.inbox.sidebar_query(self.archived, &self.query);
-            let layout = card::Layout::new(&self.shell, t, clock(), !query.is_empty())
-                .with_config(&self.config, t);
+            let mut layout = card::Layout::new(&self.shell, t, clock(), !query.is_empty())
+                .with_config(&self.config, t)
+                .with_unsent(self.has_draft_mark(t));
+            layout.branch_source = (!self.archived && query.is_empty()).then_some(self);
             self.inbox
                 .render_row(ui, t, tid == self.thread, Some(layout))
         };

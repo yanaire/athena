@@ -25,6 +25,10 @@ mod stop;
 mod unassigned;
 pub(crate) use keyboard::{composer_id, insert_suggestion, take_send, take_suggestion};
 
+pub(crate) fn draft_provider_eligible(config: &Value, provider: &Value, project: &str) -> bool {
+    picker::eligible(config, provider, project)
+}
+
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("chat.new", "New thread", "새 대화"),
     (
@@ -972,6 +976,17 @@ impl App {
                 continue;
             }
             let command = binding.map(|b| s(b, "command").to_owned());
+            if command.as_deref() == Some("threadPanel.toggle") {
+                if single_key
+                    && !repeat
+                    && self.commands.new_thread.is_none()
+                    && self.commands.permission_request.is_none()
+                {
+                    self.request_thread_details(ctx);
+                }
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
             if command.as_deref() == Some("thread.copyReference")
                 && (forge_was_open || self.forge.open())
             {
@@ -1247,7 +1262,7 @@ impl App {
                 if self.commands.composer_focus{self.commands.search_focus=true;self.hidden=false;}
                 else{self.focus=true;}
             }
-            "rightPanel.toggle"|"rightPanel.close"|"view.reopenClosed"|"rightPanel.new"|"threadPanel.toggle"=>{
+            "rightPanel.toggle"|"rightPanel.close"|"view.reopenClosed"|"rightPanel.new"=>{
                 if self.tools.panel!=Panel::None && matches!(cmd,"rightPanel.toggle"|"rightPanel.close"){
                     self.commands.previous_panel=self.tools.panel;
                     self.tools.panel=Panel::None;

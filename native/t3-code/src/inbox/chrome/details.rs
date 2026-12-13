@@ -6,6 +6,7 @@ use egui::{Id, pos2};
 use std::path::Path;
 
 mod paint_rows;
+pub(super) mod shortcut;
 
 const WIDTH: f32 = 280.;
 const GAP: f32 = 12.;
@@ -40,6 +41,10 @@ impl Toggle {
         }
     }
 
+    fn flip(self, ctx: &Context) {
+        ctx.data_mut(|d| d.insert_temp(self.key, !self.open));
+    }
+
     pub(super) fn menu(self, ui: &mut Ui) {
         let name = if self.open {
             tr("Hide thread details", "대화 세부정보 숨기기")
@@ -50,7 +55,7 @@ impl Toggle {
             .push_id(("toggle-inline", self.key), |ui| ui.button(name))
             .inner;
         if toggle.clicked() && row_release_is_valid(&toggle) {
-            ui.data_mut(|d| d.insert_temp(self.key, !self.open));
+            self.flip(ui.ctx());
             ui.close();
         }
     }

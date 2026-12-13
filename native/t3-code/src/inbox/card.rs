@@ -21,12 +21,14 @@ enum Badge {
 
 pub(super) struct Layout<'a> {
     project: &'a str,
+    pub branch_source: Option<&'a App>,
     pub now: i64,
     search: bool,
     environment: &'a str,
     portable: bool,
     provider: Option<Badge>,
     local: bool,
+    unsent: bool,
     scope: Option<&'a str>,
 }
 
@@ -74,13 +76,20 @@ impl<'a> Layout<'a> {
                 .filter(|_| scope.is_some())
                 .map_or(tr("Project", "프로젝트"), chrome::paint::project_name),
             now,
+            branch_source: None,
             search,
             provider: None,
             environment: "",
             portable: false,
             local: scope.is_some(),
+            unsent: false,
             scope: scope.flatten(),
         }
+    }
+
+    pub fn with_unsent(mut self, unsent: bool) -> Self {
+        self.unsent = unsent && self.local && !self.search;
+        self
     }
 
     /// Native snapshots can omit the local environment id. A conflict,
@@ -128,6 +137,7 @@ impl<'a> Layout<'a> {
 
 pub(super) struct Details<'a> {
     pub project: &'a str,
+    pub unsent: bool,
     project_pin: bool,
     pub description: String,
     pub links: String,
@@ -213,6 +223,7 @@ impl<'a> Details<'a> {
             .join("\n");
         Self {
             project: layout.project,
+            unsent: layout.unsent && t["archivedAt"].is_null(),
             project_pin: layout.local
                 && !layout.search
                 && t["archivedAt"].is_null()
@@ -321,7 +332,14 @@ pub(super) fn show(
         return r;
     }
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    if active || r.hovered() {
+    if card.unsent && !active {
+        let alpha = if r.hovered() { 20 } else { 10 };
+        p.rect_filled(
+            rect,
+            6,
+            Color32::from_rgba_unmultiplied(217, 148, 45, alpha),
+        );
+    } else if active || r.hovered() {
         p.rect_filled(rect, 6, if active { surface() } else { hover_fill() });
         if active {
             p.rect_stroke(
@@ -384,6 +402,29 @@ pub(super) fn show(
         } else {
             icon(ui, at, ic, muted());
         }
+    }
+    // A 12 pt, non-interactive pen. Never displace the status, pin or jump key.
+    if card.unsent && !active && header.width() >= 18. {
+        let at = header.left_center() + vec2(6., 0.);
+        let color = if ui.visuals().dark_mode {
+            Color32::from_rgb(237, 179, 81)
+        } else {
+            Color32::from_rgb(153, 95, 11)
+        };
+        let pos = |x, y| at + vec2(x, y);
+        let pen = Stroke::new(1.2_f32, color);
+        p.add(egui::Shape::line(
+            vec![
+                pos(0., -4.),
+                pos(-5., -4.),
+                pos(-5., 5.),
+                pos(4., 5.),
+                pos(4., 0.),
+            ],
+            pen,
+        ));
+        p.line_segment([pos(-1.5, 1.5), pos(4., -4.)], Stroke::new(2_f32, color));
+        header.min.x += 18.;
     }
     line(&p, header, card.project, Face::Small(false), label, false);
     line(

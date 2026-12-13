@@ -4,6 +4,7 @@ use crate::locale::{message, tr};
 use std::collections::BTreeSet;
 mod folds;
 mod repositories;
+mod selected;
 pub(crate) use repositories::RepositoryBook;
 
 #[derive(Default)]
@@ -1048,7 +1049,7 @@ impl App {
             return;
         }
         let patch = s(source, "diff");
-        if patch.is_empty() {
+        if patch.is_empty() && r.file.is_empty() {
             caption(
                 ui,
                 if tab == 0 {
@@ -1065,7 +1066,7 @@ impl App {
             );
             return;
         }
-        if source["truncated"] == true {
+        if source["truncated"] == true && r.file.is_empty() {
             ui.colored_label(
                 error_color(),
                 tr(
@@ -1074,39 +1075,32 @@ impl App {
                 ),
             );
         }
-        let mut visible = r.file.is_empty();
-        let lines: Vec<_> = patch
-            .lines()
-            .filter(|line| {
-                if let Some(header) = line.strip_prefix("diff --git ") {
-                    visible = r.file.is_empty() || header.ends_with(&format!(" b/{}", r.file));
-                }
-                visible
-            })
-            .collect();
+        let (lines, added, removed) = if r.file.is_empty() {
+            let lines: Vec<_> = patch.lines().collect();
+            let added = lines
+                .iter()
+                .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+                .count() as u64;
+            let removed = lines
+                .iter()
+                .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+                .count() as u64;
+            (lines, added, removed)
+        } else if let Some(section) = selected::lines(&self.tools.diff, r, &self.diff_root()) {
+            section
+        } else {
+            caption(
+                ui,
+                tr(
+                    "Can’t verify the full patch for this file. Select All files to review the available changes.",
+                    "이 파일의 전체 패치를 확인할 수 없습니다. 전체 파일을 선택해 수신한 변경 사항을 확인하세요.",
+                ),
+            );
+            return;
+        };
         ui.horizontal_wrapped(|ui| {
-            chip(
-                ui,
-                &format!(
-                    "+{}",
-                    lines
-                        .iter()
-                        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
-                        .count()
-                ),
-                success(),
-            );
-            chip(
-                ui,
-                &format!(
-                    "−{}",
-                    lines
-                        .iter()
-                        .filter(|l| l.starts_with('-') && !l.starts_with("---"))
-                        .count()
-                ),
-                error_color(),
-            );
+            chip(ui, &format!("+{added}"), success());
+            chip(ui, &format!("−{removed}"), error_color());
             if ui.small_button(tr("Copy patch", "패치 복사")).clicked() {
                 ui.ctx().copy_text(lines.join("\n") + "\n");
             }

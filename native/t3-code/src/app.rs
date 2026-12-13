@@ -293,6 +293,7 @@ impl App {
 
     pub fn load(&mut self, job: Job, method: &'static str, input: Value) {
         self.jobs.submit(job, self.generation, method, input);
+        self.observe_draft_job(job);
     }
 
     pub fn command(&mut self, job: Job, mut fields: Value) {
@@ -363,6 +364,7 @@ impl App {
             );
             return;
         }
+        self.park_draft_mark(&thread);
         self.close_forge();
         self.voice.leave_thread();
         self.settings.accounts.reset_thread();
@@ -800,7 +802,10 @@ impl App {
             }
             Job::Create => self.complete_create(reply.serial, &data),
             Job::Search => self.receive_inbox_search(reply.serial, data),
-            Job::Attachment => self.draft.attachments.push(data),
+            Job::Attachment => {
+                self.draft.attachments.push(data);
+                self.finish_draft_attachment(reply.serial);
+            }
             Job::Guest => self.received_invite(&data),
             Job::ExportAttachment => {}
             Job::Mutate => self.pending_sync = true,
@@ -835,6 +840,7 @@ impl App {
         if matches!(job, Job::Shell | Job::Thread | Job::Config) {
             self.discard_stale_rename();
             self.observe_project_scope(job, reply.serial);
+            self.reconcile_draft_marks(true);
             self.observe_model_picker();
         }
     }

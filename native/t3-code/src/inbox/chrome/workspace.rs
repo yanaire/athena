@@ -247,6 +247,7 @@ impl Workspace<'_> {
             "thread-details",
             tr("Thread details and tools", "대화 세부정보 및 도구"),
         );
+        details::shortcut::anchor(self, &details);
         let expanded =
             egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&details));
         if self.inline.is_some_and(|i| i.open) {

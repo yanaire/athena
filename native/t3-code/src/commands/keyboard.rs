@@ -175,7 +175,44 @@ fn take_press(ctx: &Context, id: Id, key: Key, accepts: impl Fn(Modifiers) -> bo
 }
 
 pub(crate) fn take_send(ctx: &Context, id: Id, mode: SendShortcut, draft: &str) -> bool {
-    let requires_modifier = mode.requires_modifier(draft);
+    // TextEdit applies this pass's events after we read the draft. Do not
+    // authorize a hybrid-mode send from a stale single-line snapshot: leave
+    // a plain Enter in the editor's original input order in either direction.
+    let requires_modifier = mode.requires_modifier(draft)
+        || mode == SendShortcut::Multiline
+            && ctx.memory(|m| m.has_focus(id))
+            && ctx.input(|i| {
+                // A second key-down without a release is a repeat, not a
+                // separate submit. Only consider keys still owned by the editor.
+                let plain = i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::Key {
+                            key: Key::Enter,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: Modifiers::NONE,
+                            ..
+                        }
+                    )
+                });
+                i.focused
+                    && i.key_pressed(Key::Enter)
+                    && i.events.iter().any(|e| match e {
+                        Event::Key {
+                            key: Key::Enter,
+                            pressed: true,
+                            modifiers: m,
+                            ..
+                        } if plain => (m.shift || m.alt) && !m.ctrl && !m.mac_cmd && !m.command,
+                        Event::Paste(text) => mode.requires_modifier(text),
+                        // egui ignores lone CR/LF Text events; Enter owns those.
+                        Event::Text(text) if text != "\r" && text != "\n" => {
+                            mode.requires_modifier(text)
+                        }
+                        _ => false,
+                    })
+            });
     take_press(ctx, id, Key::Enter, |m| {
         !m.shift && !m.alt && (!requires_modifier || m.command || m.mac_cmd || m.ctrl)
     })
@@ -426,6 +463,60 @@ mod tests {
                 (false, false)
             );
             assert_eq!(editor.text, "한");
+        }
+    }
+
+    #[test]
+    fn multiline_send_sees_pending_edits_without_reordering_them() {
+        use SendShortcut::Multiline;
+        let press = |mods| vec![key(Key::Enter, mods, true), key(Key::Enter, mods, false)];
+        for edit in [Event::Paste("가\n나".into()), Event::Text("가\n나".into())] {
+            for first in [true, false] {
+                let mut editor = Editor::default();
+                editor.frame(vec![], Multiline);
+                let mut events = press(Modifiers::NONE);
+                events.insert(if first { 0 } else { 2 }, edit.clone());
+                assert!(!editor.frame(events, Multiline).0);
+                let expected = if first { "가\n나\n" } else { "\n가\n나" };
+                assert_eq!(editor.text, expected);
+                assert!(editor.frame(press(Modifiers::COMMAND), Multiline).0);
+                assert_eq!(editor.text, expected);
+            }
+        }
+        let mut editor = Editor::default();
+        editor.frame(vec![], Multiline);
+        let mut events = press(Modifiers::NONE);
+        events.insert(0, Event::Paste("one line".into()));
+        assert!(editor.frame(events, Multiline).0);
+        assert_eq!(editor.text, "one line");
+    }
+
+    #[test]
+    fn hybrid_send_does_not_race_a_line_break_key() {
+        use SendShortcut::Multiline;
+        let press = |mods| [key(Key::Enter, mods, true), key(Key::Enter, mods, false)];
+        for newline in [Modifiers::SHIFT, Modifiers::ALT] {
+            for pair in [[newline, Modifiers::NONE], [Modifiers::NONE, newline]] {
+                let mut editor = Editor {
+                    text: "draft".into(),
+                    ..Default::default()
+                };
+                editor.frame(vec![], Multiline);
+                assert!(
+                    !editor
+                        .frame(pair.into_iter().flat_map(press).collect(), Multiline)
+                        .0
+                );
+                assert_eq!(editor.text, "draft\n\n");
+                assert!(editor.frame(press(Modifiers::COMMAND).into(), Multiline).0);
+                assert_eq!(editor.text, "draft\n\n");
+            }
+            let mut editor = Editor::default();
+            editor.frame(vec![], Multiline);
+            let mut held = vec![key(Key::Enter, newline, true)];
+            held.extend(press(Modifiers::NONE));
+            assert!(!editor.frame(held, Multiline).0);
+            assert_eq!(editor.text, "\n");
         }
     }
 

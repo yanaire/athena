@@ -39,6 +39,7 @@ mod timeline;
 mod timeline_end;
 mod turns;
 mod user_message;
+mod working;
 
 // The fork uses the same localized permission names in the composer,
 // its mode picker, and the model panel. Never label an unrecognized mode
@@ -372,6 +373,15 @@ impl App {
             || self.commands.palette
             || self.commands.picker.open()
             || self.outputs_sheet_layout(ui.ctx());
+        let navigation_blocked = covered
+            || self.commands.ime_active()
+            || self.awaiting_composer_reply()
+            || self.permission_pending()
+            || self.rename.is_some()
+            || self.stash_open
+            || self.guest.dialog_open()
+            || self.inbox.tag_dialog_open()
+            || self.tools.review.dialog_open();
         let mut turns = turns::Turns::begin(
             canvas,
             ui,
@@ -384,17 +394,11 @@ impl App {
                 clock: self.jobs.provider_clock(),
                 archived: self.archived,
             },
-            covered
-                || self.commands.ime_active()
-                || self.awaiting_composer_reply()
-                || self.permission_pending()
-                || self.rename.is_some()
-                || self.stash_open
-                || self.guest.dialog_open()
-                || self.inbox.tag_dialog_open()
-                || self.tools.review.dialog_open(),
+            navigation_blocked,
         );
-        let reveal = reveal || turns.as_ref().is_some_and(turns::Turns::jumping);
+        let mut groups = command_row::group::Groups::prepare(self, ui, navigation_blocked);
+        let reveal = reveal || groups.anchor() || turns.as_ref().is_some_and(turns::Turns::jumping);
+        let working = working::current(self);
         let scroll = timeline_end::messages(&self.thread, reveal).show(ui,|ui|{
                 ui.set_width(ui.available_width());
                 // Keep the first row below the find bar, including at offset zero.
@@ -404,6 +408,7 @@ impl App {
                 for (slot,(item,copy)) in rows(&self.detail,"turnItems").iter().zip(copy_targets).enumerate(){
                     let kind=s(item,"type");
                     if hidden_queued_turn(&self.detail,item){continue;}
+                    if groups.hidden(ui, slot) { continue; }
                     let bounds=std::cell::Cell::new(None);
                     let mark=found.mark(slot,self.commands.find_index,from_find,&bounds);
                     let rendered=ui.push_id(s(item,"id"),|ui|match kind{
@@ -587,6 +592,7 @@ impl App {
                         }
                         self.commands.scroll_to=None;
                     }
+                    working::show(ui, working.as_ref(), slot);
                 }
                 ui.add_space(8.);
             });
@@ -863,6 +869,7 @@ impl App {
                         .show(ui)
                 })
                 .inner;
+            self.observe_draft_editor(&output.response);
             self.voice.selected(&mut output);
             self.commands.recall.observe(&output);
             self.model_command_menu(&output);

@@ -98,7 +98,7 @@ fn sections<'a>(files: &'a [Value], lines: &[&str]) -> Option<Vec<File<'a>>> {
     (start == lines.len() && !out.is_empty()).then_some(out)
 }
 
-mod patch;
+pub(super) mod patch;
 
 fn toggle(ui: &mut Ui, key: Id, button: Button<'_>, hint: &str) -> bool {
     let r = ui

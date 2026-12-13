@@ -1,6 +1,7 @@
 use super::*;
 use crate::locale::{message, tr};
 
+pub(super) mod group;
 mod output;
 
 #[derive(Debug, PartialEq)]

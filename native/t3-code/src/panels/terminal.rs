@@ -5,6 +5,7 @@ use egui::{Color32, Event, FontId, Key, Modifiers, Rect, Sense, StrokeKind};
 use std::collections::BTreeMap;
 use vt100::{Color, Parser};
 
+mod context;
 mod selection;
 
 #[derive(Default)]
@@ -148,7 +149,14 @@ impl Pane {
         }
     }
 
-    fn paint(&mut self, ui: &mut Ui, height: f32, autofocus: bool, font_size: f32) -> Output {
+    fn paint(
+        &mut self,
+        ui: &mut Ui,
+        height: f32,
+        autofocus: bool,
+        font_size: f32,
+        visit: Option<egui::Id>,
+    ) -> Output {
         let mut out = Output::default();
         let running = self.state["status"] == "running";
         let font = FontId::monospace(font_size);
@@ -166,7 +174,14 @@ impl Pane {
             self.last_size = (rows, cols);
             self.parser.screen_mut().set_size(rows, cols);
         }
-        if response.clicked() || response.drag_started() || autofocus {
+        let mut popup = egui::Popup::context_menu(&response);
+        let captured = if let Some(visit) = visit {
+            popup = popup.id(response.id.with(visit));
+            context::captures(&response, popup.get_id())
+        } else {
+            false
+        };
+        if (!captured && response.clicked()) || response.drag_started() || autofocus {
             response.request_focus();
             self.selection = None;
             out.selected = true;
@@ -207,10 +222,10 @@ impl Pane {
                 m.set_focus_lock_filter(
                     response.id,
                     egui::EventFilter {
-                        tab: true,
-                        horizontal_arrows: true,
-                        vertical_arrows: true,
-                        escape: true,
+                        tab: !captured,
+                        horizontal_arrows: !captured,
+                        vertical_arrows: !captured,
+                        escape: !captured,
                     },
                 )
             });
@@ -219,6 +234,15 @@ impl Pane {
             {
                 let events = ui.input(|i| i.events.clone());
                 for event in &events {
+                    if captured {
+                        if matches!(
+                            event,
+                            Event::Ime(egui::ImeEvent::Disabled | egui::ImeEvent::Commit(_))
+                        ) {
+                            self.preedit.clear();
+                        }
+                        continue;
+                    }
                     match event {
                         Event::Copy => {
                             ui.ctx().copy_text(self.selected_text());
@@ -334,7 +358,7 @@ impl Pane {
                 p.rect_stroke(cursor, 0, Stroke::new(1_f32, FG), StrokeKind::Inside);
             }
         }
-        response.context_menu(|ui| {
+        popup.show(|ui| {
             if ui.button(tr("Copy", "복사")).clicked() {
                 ui.ctx().copy_text(self.selected_text());
                 ui.close();
@@ -342,6 +366,15 @@ impl Pane {
             if ui.button(tr("Paste", "붙여넣기")).clicked() {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                ui.close();
+            }
+            if visit.is_some() && context::jump(ui) {
+                if self.parser.screen().scrollback() > 0 {
+                    self.parser.screen_mut().set_scrollback(0);
+                    self.pixels = 0.;
+                    self.selection = None;
+                    ui.ctx().request_repaint();
+                }
                 ui.close();
             }
         });
@@ -500,9 +533,24 @@ impl App {
         if focus {
             terms.focus = false;
         }
+        let visit = egui::Id::new((
+            "tty-menu",
+            self.generation,
+            &self.thread,
+            key,
+            &terms.active,
+            &terms.secondary,
+            s(&pane.state, "generation"),
+        ));
         let result = ui
             .push_id(key, |ui| {
-                pane.paint(ui, height, focus, self.settings.prefs.terminal_font)
+                pane.paint(
+                    ui,
+                    height,
+                    focus,
+                    self.settings.prefs.terminal_font,
+                    Some(visit),
+                )
             })
             .inner;
         terms.focused |= result.focus;
@@ -718,7 +766,7 @@ impl LoginTerminal {
                 .process(String::from_utf16_lossy(&new).as_bytes());
             self.received = end;
         }
-        let output = pane.paint(ui, 234., focus, 12.);
+        let output = pane.paint(ui, 234., focus, 12., None);
         self.size = output.resize.or(self.size);
         if self.input.len() + output.write.len() <= 65536 {
             self.input.push_str(&output.write);
