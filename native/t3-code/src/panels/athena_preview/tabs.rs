@@ -1,7 +1,7 @@
 //! Project categories from Athena's research panel. Only built-in examples
 //! can reach this strip. There is no import, download or engine control.
 use super::{Kind, Tab};
-use crate::theme::{Icon, icon, ink, muted, side};
+use crate::theme::{heading::font, ink, muted, side};
 use egui::{Atom, Button, Color32, Id, Pos2, RichText, Stroke, TextWrapMode, Ui, vec2};
 
 impl Tab {
@@ -31,7 +31,7 @@ impl Tab {
             );
         };
         match self {
-            Self::Conversation => icon(ui, center, Icon::Files, color),
+            Self::Conversation => documents(ui, center, 16., color),
             Self::Library => {
                 for x in [-5., -2., 1.] {
                     line(x, -5., x, 5.);
@@ -59,6 +59,37 @@ impl Tab {
     }
 }
 
+// A folded sheet and the corner of the page behind it, at both icon sizes.
+pub(super) fn documents(ui: &Ui, center: Pos2, size: f32, color: Color32) {
+    let point = |x: f32, y: f32| center + vec2(x, y) * (size / 24.);
+    let draw = |path| {
+        ui.painter()
+            .add(egui::Shape::line(path, Stroke::new(size / 13., color)));
+    };
+    draw(vec![
+        point(-6., -5.),
+        point(-8., -5.),
+        point(-9., -4.),
+        point(-9., 9.),
+        point(-8., 10.),
+        point(2., 10.),
+        point(3., 9.),
+    ]);
+    draw(vec![
+        point(3., -10.),
+        point(-2., -10.),
+        point(-3., -9.),
+        point(-3., 4.),
+        point(-2., 5.),
+        point(8., 5.),
+        point(9., 4.),
+        point(9., -4.),
+        point(3., -10.),
+        point(3., -4.),
+        point(9., -4.),
+    ]);
+}
+
 pub(super) fn strip(ui: &mut Ui, active: Tab) -> Option<Tab> {
     let mut chosen = None;
     ui.horizontal_wrapped(|ui| {
@@ -67,16 +98,25 @@ pub(super) fn strip(ui: &mut Ui, active: Tab) -> Option<Tab> {
         if ui.available_width() >= 380. {
             ui.set_max_width(ui.available_width() - 36.);
         }
-        ui.spacing_mut().item_spacing = vec2(4., 2.);
+        ui.set_row_height(28.);
+        ui.spacing_mut().item_spacing = vec2(2., 2.);
+        ui.spacing_mut().icon_spacing = 2.;
+        if !ui.visuals().dark_mode {
+            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+        }
         ui.spacing_mut().button_padding = vec2(8., 4.);
         ui.spacing_mut().interact_size.y = 28.;
         for tab in [Tab::Conversation, Tab::Library, Tab::Cad, Tab::Results] {
             let selected = tab == active;
             let tint = if selected { ink() } else { muted() };
             let glyph = Id::new(("preview-tab", tab));
-            let label = RichText::new(tab.label()).size(14.).color(tint);
+            let label = RichText::new(tab.label())
+                .font(font(ui.painter(), 14., true))
+                .line_height(Some(20.))
+                .color(tint);
             let button = Button::selectable(selected, (Atom::custom(glyph, vec2(16., 16.)), label))
-                .wrap_mode(TextWrapMode::Extend);
+                .wrap_mode(TextWrapMode::Extend)
+                .corner_radius(6);
             let button = if selected {
                 button.fill(side())
             } else {
@@ -92,7 +132,8 @@ pub(super) fn strip(ui: &mut Ui, active: Tab) -> Option<Tab> {
                 )
             });
             if let Some(rect) = layout.rect(glyph) {
-                tab.glyph(ui, rect.center(), tint);
+                // Compact buttons have 6 pt leading, a 4 pt gap and 8 pt trailing.
+                tab.glyph(ui, rect.center() - vec2(2., 0.), tint);
             }
             if layout.response.clicked() {
                 chosen = Some(tab);

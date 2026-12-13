@@ -3,6 +3,8 @@ use egui::{Event, ImeEvent, PointerButton, Pos2, RawInput, Rect, vec2};
 
 mod cycle_keys;
 mod docked;
+mod effort;
+mod favorite_order;
 mod interrupted;
 mod query_left;
 mod stars;

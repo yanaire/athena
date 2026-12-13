@@ -498,10 +498,12 @@ impl Picker {
             let qualified =
                 !matches!(search.scope, Scope::Instance(_, _)) || !search.query.trim().is_empty();
             let entries = if search.query.trim().is_empty() {
+                entries.retain(|row| search.scope.includes(row, &favorites));
+                if matches!(search.scope, Scope::Instance(..)) {
+                    // Stable grouping: keep catalog order within both groups.
+                    entries.sort_by_key(|row| !Scope::Favorites.includes(row, &favorites));
+                }
                 entries
-                    .into_iter()
-                    .filter(|v| search.scope.includes(v, &favorites))
-                    .collect()
             } else {
                 search::ranked(entries, config, &search.query)
             };
@@ -732,11 +734,12 @@ impl App {
             ctx,
             &self.config,
             (&self.provider, &self.model),
-            display::Status::read(
+            display::Status::for_current(
                 &self.config,
-                &self.provider,
+                (&self.provider, &self.model),
                 &self.runtime,
                 &self.options,
+                &self.detail["thread"],
                 self.settings.accounts.blocked(&self.runtime).is_some(),
             ),
             WindowInput {

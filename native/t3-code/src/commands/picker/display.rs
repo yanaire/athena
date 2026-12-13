@@ -22,6 +22,53 @@ pub(super) struct Status {
 }
 
 impl Status {
+    pub(super) fn for_current(
+        config: &Value,
+        active: (&str, &str),
+        runtime: &str,
+        options: &Value,
+        thread: &Value,
+        blocked: bool,
+    ) -> Self {
+        let mut status = Self::read(config, active.0, runtime, options, blocked);
+        // The editable map can be empty while the wire selection is still
+        // populated (including the array form). Never infer from it alone.
+        let saved = &thread["modelSelection"];
+        let saved_empty = match saved.get("options") {
+            None => true,
+            Some(Value::Object(map)) => map.is_empty(),
+            Some(Value::Array(list)) => list.is_empty(),
+            _ => false,
+        };
+        if status.effort.is_none()
+            || !saved_empty
+            || !options.as_object().is_some_and(|map| map.is_empty())
+            || thread["providerInstanceId"] != active.0
+            || saved["instanceId"] != active.0
+            || saved["model"] != active.1
+            || saved.get("provider").is_some_and(|id| id != active.0)
+        {
+            return status;
+        }
+        // Only the exact catalog row can describe the active model, not
+        // another account, a search highlight, or a missing capabilities key.
+        if let Some(entry) = filters::provider(config, active.0)
+            && entry
+                .get("environmentId")
+                .is_none_or(|id| id == &config["environment"]["environmentId"])
+        {
+            let mut matching = rows(entry, "models")
+                .iter()
+                .filter(|m| m["slug"] == active.1);
+            if matching.next().and_then(|m| m.get("capabilities")) == Some(&Value::Null)
+                && matching.next().is_none()
+            {
+                status.effort = Some(tr("No effort levels", "추론 수준 없음"));
+            }
+        }
+        status
+    }
+
     pub(super) fn read(
         config: &Value,
         provider: &str,

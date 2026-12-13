@@ -2,7 +2,7 @@
 use super::App;
 use crate::{
     locale::{message, tr},
-    theme::{accent, ink, muted},
+    theme::{accent, border, heading::font, ink, muted},
 };
 use egui::{Id, RichText, ScrollArea, Ui};
 use index::{Kind, Receipt, Sample};
@@ -121,13 +121,20 @@ impl Preview {
             self.tab = tab;
             self.opened = None;
         }
-        ui.separator();
+        let (rule, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.), egui::Sense::hover());
+        ui.painter().hline(
+            (rule.left() - 8.)..=(rule.right() + 8.),
+            rule.center().y,
+            egui::Stroke::new(1_f32, border().gamma_multiply(0.6)),
+        );
+        ui.add_space(1.);
         ui.label(
             RichText::new(tr(
                 "Sample only · Research engine disconnected",
                 "예시 전용 · 연구 엔진 연결 안 됨",
             ))
-            .size(12.)
+            .font(font(ui.painter(), 12., false))
             .color(muted()),
         );
         ui.add_space(8.);
@@ -177,17 +184,28 @@ impl Preview {
     fn list(&mut self, ui: &mut Ui, data: &Sample<'_>, snapshot: &mut Snapshot) {
         if self.tab == Tab::Conversation {
             if !snapshot.loaded {
-                ui.add_space((ui.available_height() * 0.5 - 72.).max(0.));
+                ui.add_space((ui.available_height() * 0.5 - 70.).max(0.));
                 ui.vertical_centered(|ui| {
+                    ui.set_max_width(ui.available_width().min(256.));
+                    ui.spacing_mut().item_spacing.y = 12.;
                     let (bounds, _) =
                         ui.allocate_exact_size(egui::vec2(28., 28.), egui::Sense::hover());
-                    crate::theme::icon(ui, bounds.center(), crate::theme::Icon::Files, muted());
-                    ui.add_space(7.);
-                    ui.strong(tr("No outputs yet", "아직 결과가 없습니다"));
-                    ui.label(tr(
-                        "Load the built-in example to explore its files.",
-                        "내장 예시를 불러오면 파일을 볼 수 있습니다.",
-                    ));
+                    tabs::documents(ui, bounds.center(), bounds.width(), muted());
+                    ui.label(
+                        RichText::new(tr("No outputs yet", "아직 결과가 없습니다"))
+                            .font(font(ui.painter(), 14., true))
+                            .line_height(Some(20.))
+                            .color(ink()),
+                    );
+                    ui.label(
+                        RichText::new(tr(
+                            "Load the built-in example to explore its files.",
+                            "내장 예시를 불러오면 파일을 볼 수 있습니다.",
+                        ))
+                        .font(font(ui.painter(), 12., false))
+                        .line_height(Some(19.5))
+                        .color(muted()),
+                    );
                     if ui
                         .button(tr("Load sample results", "예시 결과 불러오기"))
                         .clicked()
