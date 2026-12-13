@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::{message, tr};
 use forms::{card, date};
 #[derive(Default)]
 pub(super) struct Sessions {
@@ -45,7 +46,16 @@ impl App {
     }
     pub(super) fn session_import(&mut self, ui: &mut Ui) -> bool {
         if !self.settings.sessions.visible {
-            if button(ui, Icon::Folder, "Codex · Claude · Pi 대화 가져오기", false).clicked()
+            if button(
+                ui,
+                Icon::Folder,
+                tr(
+                    "Import Codex, Claude Code and Pi threads",
+                    "Codex · Claude · Pi 대화 가져오기",
+                ),
+                false,
+            )
+            .clicked()
             {
                 self.show_session_import();
             }
@@ -55,13 +65,17 @@ impl App {
         let busy = self.jobs.busy(Job::Sessions) || self.jobs.busy(Job::ImportHistory);
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
-            if button(ui, Icon::Back, "프로젝트", false).clicked() {
+            if button(ui, Icon::Back, tr("Project", "프로젝트"), false).clicked() {
                 view.visible = false;
             }
-            ui.strong("에이전트 대화 가져오기");
+            ui.strong(tr(
+                "Import projects and their threads",
+                "프로젝트와 해당 스레드 가져오기",
+            ));
             if busy {
                 ui.spinner();
-            } else if button(ui, Icon::Refresh, "다시 찾기", false).clicked() {
+            } else if button(ui, Icon::Refresh, tr("Scan again", "다시 찾기"), false).clicked()
+            {
                 refresh = true;
             }
         });
@@ -71,7 +85,10 @@ impl App {
         }
         caption(
             ui,
-            "이 컴퓨터에서 찾은 세션입니다. 최근 30일 안에 사용한 대화를 프로젝트당 최대 100개까지 가져옵니다. 원본 기록은 그대로 유지됩니다.",
+            tr(
+                "These sessions were found on this computer. You can import up to 100 threads per project from the last 30 days. Your original history stays intact.",
+                "이 컴퓨터에서 찾은 세션입니다. 최근 30일 안에 사용한 대화를 프로젝트당 최대 100개까지 가져옵니다. 원본 기록은 그대로 유지됩니다.",
+            ),
         );
         ui.add_space(6.);
         if view.report.is_object() {
@@ -79,15 +96,23 @@ impl App {
             let mut open = None;
             card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    chip(ui, "가져오기 완료", success());
-                    ui.label(format!(
+                    chip(ui, tr("Import complete", "가져오기 완료"), success());
+                    ui.label(message!(
+                        "Imported: {}   Skipped: {}",
                         "추가·갱신 {}개   건너뜀 {}개",
-                        view.report["importedCount"], view.report["skippedCount"]
+                        view.report["importedCount"],
+                        view.report["skippedCount"]
                     ));
                     if let Some(row) = rows(&self.shell, "threads")
                         .iter()
                         .find(|r| r["projectId"] == project && r["historyOrigin"] == "v1_import")
-                        && button(ui, Icon::Chat, "최근 대화 열기", false).clicked()
+                        && button(
+                            ui,
+                            Icon::Chat,
+                            tr("Open imported thread", "가져온 대화 열기"),
+                            false,
+                        )
+                        .clicked()
                     {
                         open = Some((project.to_owned(), s(row, "id").to_owned()));
                     }
@@ -104,7 +129,10 @@ impl App {
         if view.list["truncated"] == true {
             ui.colored_label(
                 error_color(),
-                "검색 한도에 도달해 일부 오래된 기록이 표시되지 않을 수 있습니다.",
+                tr(
+                    "Scan limit reached. Some projects or conversations may be missing.",
+                    "검색 한도에 도달했습니다. 일부 프로젝트나 대화가 누락되었을 수 있습니다.",
+                ),
             );
         }
         if view.selected.is_object() {
@@ -114,16 +142,24 @@ impl App {
                 ui.strong(s(&view.selected, "title"));
                 ui.monospace(s(&view.selected, "path"));
                 if !view.selected["projectId"].is_string() {
-                    ui.label("선택한 폴더를 T3 Code 프로젝트로 열고 기록을 가져옵니다.");
+                    ui.label(tr("This opens the selected folder as a T3 Code project and imports its history.", "선택한 폴더를 T3 Code 프로젝트로 열고 기록을 가져옵니다."));
                 }
                 caption(
                     ui,
-                    "가져온 대화는 완료된 상태로 표시됩니다. 새 메시지를 보내면 원래 에이전트 세션을 이어갑니다.",
+                    tr(
+                        "Imported threads appear as completed. Send a new message to continue the original agent session.",
+                        "가져온 대화는 완료된 상태로 표시됩니다. 새 메시지를 보내면 원래 에이전트 세션을 이어갑니다.",
+                    ),
                 );
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        import = primary(ui, Icon::Check, "이 프로젝트 가져오기").clicked();
-                        cancel = ui.button("취소").clicked();
+                        import = primary(
+                            ui,
+                            Icon::Check,
+                            tr("Import this project", "이 프로젝트 가져오기"),
+                        )
+                        .clicked();
+                        cancel = ui.button(tr("Cancel", "취소")).clicked();
                     })
                 });
             });
@@ -139,7 +175,7 @@ impl App {
         ui.add(
             egui::TextEdit::singleline(&mut view.query)
                 .desired_width(f32::INFINITY)
-                .hint_text("프로젝트 이름 또는 경로 검색"),
+                .hint_text(tr("Search by project path", "프로젝트 경로 검색")),
         );
         ui.add_space(6.);
         let mut count = 0;
@@ -165,15 +201,16 @@ impl App {
                                 muted(),
                             );
                         }
-                        ui.small(format!(
+                        ui.small(message!(
+                            "{} · {}",
                             "대화 {}개 · {}",
                             entry["threadCount"],
                             date(&entry["lastActiveAt"])
                         ));
                         let label = if entry["alreadyImported"] == true {
-                            "기록 추가"
+                            tr("Import more threads", "기록 추가")
                         } else {
-                            "프로젝트 추가"
+                            tr("Add project", "프로젝트 추가")
                         };
                         if !busy && button(ui, Icon::Plus, label, false).clicked() {
                             pick = true;
@@ -187,12 +224,18 @@ impl App {
                 view.report = Value::Null;
             }
             if count == 100 {
-                caption(ui, "이름이나 경로로 검색해 목록을 좁혀 주세요.");
+                caption(
+                    ui,
+                    tr(
+                        "Narrow the list by searching for part of a project path.",
+                        "프로젝트 경로를 검색해 목록을 좁혀 주세요.",
+                    ),
+                );
                 break;
             }
         }
         if count == 0 && !busy {
-            ui.label("일치하는 세션이 없습니다.");
+            ui.label(tr("No matching sessions.", "일치하는 세션이 없습니다."));
         }
         true
     }

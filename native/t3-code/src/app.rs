@@ -641,6 +641,7 @@ impl App {
             }
         };
         self.observe_device_config(job, &data);
+        self.observe_agent_config(job, &data);
         match job {
             Job::MoveOptions
             | Job::Handoff

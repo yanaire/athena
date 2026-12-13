@@ -1,5 +1,9 @@
 use super::*;
+mod intent;
+use intent::{Action, Intent};
+
 pub(super) struct Editor {
+    intent: Intent,
     original: Option<String>,
     name: String,
     value: Value,
@@ -48,15 +52,13 @@ impl Editor {
             name: name.unwrap_or("").to_string(),
             value,
             remove: false,
+            intent: Intent::default(),
         }
     }
     fn patch(&self, scope: &Value) -> Result<Value, AgentError> {
         let mut entries = json!({});
         if let Some(original) = &self.original {
             entries[original] = Value::Null;
-            if self.remove {
-                return Ok(json!({"mcpServers":entries}));
-            }
         }
         let name = self.name.trim();
         if name.is_empty() {
@@ -85,7 +87,13 @@ impl Editor {
         Ok(json!({"mcpServers":entries}))
     }
 }
-fn secret(ui: &mut Ui, field: &mut Value, hint: &str) {
+fn checkbox_changed(ui: &mut Ui, field: &mut Value, key: &str, label: &str) -> bool {
+    let before = field[key].as_bool();
+    forms::checkbox(ui, field, key, label);
+    before != field[key].as_bool()
+}
+fn secret(ui: &mut Ui, field: &mut Value, hint: &str) -> bool {
+    let mut changed = false;
     let w = ui.available_width();
     let protected = field["sensitive"] == true;
     let saved = field["valueRedacted"] == true;
@@ -107,6 +115,7 @@ fn secret(ui: &mut Ui, field: &mut Value, hint: &str) {
             .desired_width(w)
             .char_limit(65536)
             .show(ui);
+        changed |= out.response.changed();
         if protected {
             out.state.clear_undoer();
             out.state.store(ui.ctx(), out.response.id);
@@ -117,11 +126,14 @@ fn secret(ui: &mut Ui, field: &mut Value, hint: &str) {
             .small_button(tr("Clear saved value", "저장된 값 지우기"))
             .clicked()
     {
+        changed = true;
         field["valueRedacted"] = json!(false);
         field.as_object_mut().unwrap().remove("storedAs");
     }
+    changed
 }
-fn variables(ui: &mut Ui, t: &mut Value, http: bool) {
+fn variables(ui: &mut Ui, t: &mut Value, http: bool) -> bool {
+    let mut changed = false;
     let key = if http { "headers" } else { "env" };
     ui.horizontal_wrapped(|ui| {
         ui.strong(if http {
@@ -130,6 +142,7 @@ fn variables(ui: &mut Ui, t: &mut Value, http: bool) {
             tr("Environment variables", "환경 변수")
         });
         if button(ui, Icon::Plus, tr("Add entry", "항목 추가"), false).clicked() {
+            changed = true;
             if !t[key].is_array() {
                 t[key] = json!([]);
             }
@@ -141,18 +154,19 @@ fn variables(ui: &mut Ui, t: &mut Value, http: bool) {
     });
     let mut delete = None;
     let Some(fields) = t.get_mut(key).and_then(Value::as_array_mut) else {
-        return;
+        return changed;
     };
     for (i, field) in fields.iter_mut().enumerate() {
         ui.push_id((key, i), |ui| {
             ui.horizontal_wrapped(|ui| {
-                text(
+                changed |= text(
                     ui,
                     field,
                     "name",
                     if http { "Authorization" } else { "API_KEY" },
                     192.,
-                );
+                )
+                .changed();
                 let name = s(field, "name").to_lowercase();
                 let required = http
                     && matches!(
@@ -160,16 +174,17 @@ fn variables(ui: &mut Ui, t: &mut Value, http: bool) {
                         "authorization" | "cookie" | "x-api-key" | "api-key"
                     );
                 if required {
+                    changed |= field["sensitive"] != true;
                     field["sensitive"] = json!(true);
                 }
                 ui.add_enabled_ui(!required && field["valueRedacted"] != true, |ui| {
-                    forms::checkbox(ui, field, "sensitive", tr("Encrypt", "암호화"))
+                    changed |= checkbox_changed(ui, field, "sensitive", tr("Encrypt", "암호화"));
                 });
                 if button(ui, Icon::Close, tr("Remove", "삭제"), false).clicked() {
                     delete = Some(i);
                 }
             });
-            secret(
+            changed |= secret(
                 ui,
                 field,
                 tr(
@@ -181,13 +196,16 @@ fn variables(ui: &mut Ui, t: &mut Value, http: bool) {
         });
     }
     if let Some(i) = delete {
+        changed = true;
         clear(&mut fields.remove(i));
     }
+    changed
 }
-fn endpoint(ui: &mut Ui, t: &mut Value) {
-    text(ui, t, "url", "https://example.com/mcp", f32::INFINITY);
+fn endpoint(ui: &mut Ui, t: &mut Value) -> bool {
+    let mut changed = false;
+    changed |= text(ui, t, "url", "https://example.com/mcp", f32::INFINITY).changed();
     ui.add_space(5.);
-    variables(ui, t, true);
+    changed |= variables(ui, t, true);
     ui.separator();
     let mut oauth = t["oauth"].is_object();
     if ui
@@ -200,6 +218,7 @@ fn endpoint(ui: &mut Ui, t: &mut Value) {
         )
         .changed()
     {
+        changed = true;
         if oauth {
             t["oauth"] = json!({"clientId":"","clientSecret":{"value":"","sensitive":true}});
         } else if let Some(mut old) = t.as_object_mut().unwrap().remove("oauth") {
@@ -208,27 +227,29 @@ fn endpoint(ui: &mut Ui, t: &mut Value) {
     }
     if oauth {
         let auth = &mut t["oauth"];
-        text(
+        changed |= text(
             ui,
             auth,
             "clientId",
             tr("Client ID", "클라이언트 ID"),
             f32::INFINITY,
-        );
+        )
+        .changed();
         auth["clientSecret"]["sensitive"] = json!(true);
-        secret(
+        changed |= secret(
             ui,
             &mut auth["clientSecret"],
             tr("Client secret (optional)", "클라이언트 시크릿 (선택)"),
         );
-        text(
+        changed |= text(
             ui,
             auth,
             "issuer",
             tr("Issuer URL (optional)", "발급자 URL (선택)"),
             f32::INFINITY,
-        );
-        text(
+        )
+        .changed();
+        changed |= text(
             ui,
             auth,
             "tokenEndpoint",
@@ -237,7 +258,8 @@ fn endpoint(ui: &mut Ui, t: &mut Value) {
                 "토큰 엔드포인트 URL (선택)",
             ),
             f32::INFINITY,
-        );
+        )
+        .changed();
         caption(
             ui,
             tr(
@@ -246,8 +268,10 @@ fn endpoint(ui: &mut Ui, t: &mut Value) {
             ),
         );
     }
+    changed
 }
-fn process(ui: &mut Ui, t: &mut Value) {
+fn process(ui: &mut Ui, t: &mut Value) -> bool {
+    let mut changed = false;
     caption(
         ui,
         tr(
@@ -255,13 +279,14 @@ fn process(ui: &mut Ui, t: &mut Value) {
             "이 프로그램은 컴퓨터에서 실행됩니다. 신뢰하는 명령과 인수만 저장하세요.",
         ),
     );
-    text(
+    changed |= text(
         ui,
         t,
         "command",
         tr("Executable or absolute path", "실행 파일 또는 절대 경로"),
         f32::INFINITY,
-    );
+    )
+    .changed();
     if !t["args"].is_array() {
         t["args"] = json!([]);
     }
@@ -270,11 +295,13 @@ fn process(ui: &mut Ui, t: &mut Value) {
     for (i, arg) in args.iter_mut().enumerate() {
         if let Value::String(v) = arg {
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(v)
-                        .hint_text(tr("Argument", "인수"))
-                        .desired_width((ui.available_width() - 80.).max(60.)),
-                );
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(v)
+                            .hint_text(tr("Argument", "인수"))
+                            .desired_width((ui.available_width() - 80.).max(60.)),
+                    )
+                    .changed();
                 if button(ui, Icon::Close, "", false).clicked() {
                     delete = Some(i);
                 }
@@ -282,30 +309,41 @@ fn process(ui: &mut Ui, t: &mut Value) {
         }
     }
     if let Some(i) = delete {
+        changed = true;
         args.remove(i);
     }
     if button(ui, Icon::Plus, tr("Add argument", "인수 추가"), false).clicked() {
+        changed = true;
         args.push(json!(""));
     }
-    variables(ui, t, false);
+    changed |= variables(ui, t, false);
+    changed
 }
 
 impl App {
     pub(in crate::settings::agents) fn server_editor(&mut self, ui: &mut Ui, busy: bool) {
+        if !self.editor_current() {
+            self.settings.agents.editor = None;
+            self.settings.agents.error = None;
+            return;
+        }
+        let clock = self.jobs.provider_clock();
+        let ready = !busy && self.editor_ready(clock);
         let state = &mut self.settings.agents;
         let edit = state.editor.as_mut().unwrap();
-        let mut close = false;
-        let mut save = false;
+        edit.begin(ui, clock, ready);
+        let mut action = None;
         ui.add_enabled_ui(!busy,|ui|{
             ui.horizontal_wrapped(|ui|{
-                if button(ui,Icon::Back,tr("Back to list", "목록"),false).clicked(){close=true;}
+                if button(ui,Icon::Back,tr("Back to list", "목록"),false).clicked(){action=Some(Action::Back);}
                 ui.strong(if edit.original.is_some(){tr("Edit MCP server", "MCP 서버 편집")}else{tr("Add an MCP server", "MCP 서버 추가")});
                 chip(ui,if state.scope==Scope::All{tr("All projects", "전체")}else{tr("This project", "이 프로젝트")},muted());
             });
+            let mut changed=false;
             card(ui,|ui|{
                 ui.horizontal_wrapped(|ui|{
-                    ui.add(egui::TextEdit::singleline(&mut edit.name).hint_text(tr("Server name", "서버 이름")).char_limit(48).desired_width(205.));
-                    forms::checkbox(ui,&mut edit.value,"enabled",tr("Enabled", "사용"));
+                    changed |= ui.add(egui::TextEdit::singleline(&mut edit.name).hint_text(tr("Server name", "서버 이름")).char_limit(48).desired_width(205.)).changed();
+                    changed |= checkbox_changed(ui,&mut edit.value,"enabled",tr("Enabled", "사용"));
                 });
                 caption(ui,tr("Use lowercase letters, digits, - and _, starting with a letter.", "영문 소문자로 시작하는 이름을 사용하세요. 숫자, 하이픈, 밑줄을 포함할 수 있습니다."));
                 let t=&mut edit.value["transport"];
@@ -315,40 +353,78 @@ impl App {
                     ui.selectable_value(&mut http,true,"HTTP");
                     ui.selectable_value(&mut http,false,tr("Local command (stdio)", "로컬 명령 (stdio)"));
                 });
-                if http!=original{clear(t);*t=transport(http);}
+                if http!=original{changed=true;clear(t);*t=transport(http);}
                 ui.add_space(4.);
-                if http{endpoint(ui,t);}else{process(ui,t);}
+                changed |= if http{endpoint(ui,t)}else{process(ui,t)};
                 caption(ui,tr("Use \x24{NAME} to reference an environment variable. Enter secrets only in encrypted fields.", "환경 변수 참조는 \x24{NAME} 형식으로 작성하세요. 비밀 값은 암호화한 항목에만 넣으세요."));
             });
-            let locked=lock_note(ui,Policy::from_config(&self.config).setting(&format!("mcpServers.{}",edit.name.trim())));
-            ui.horizontal_wrapped(|ui|{
+            if changed{edit.edited();}
+            if edit.stale(){
+                caption(ui,tr("This server changed. Go back and reopen the editor.", "서버가 변경됐습니다. 목록으로 돌아가 편집기를 다시 여세요."));
+            }
+            let policy=Policy::from_config(&self.config);
+            let locked=lock_note(ui,edit.lock(policy,!edit.remove));
+            ui.push_id(("mcp-server-actions",edit.remove),|ui|ui.horizontal_wrapped(|ui|{
+                let mut pick=|next|action=Some(if action.is_some(){Action::Cancel}else{next});
                 if edit.remove{
                     ui.colored_label(error_color(),tr("Remove this server and its saved values?", "이 서버와 저장된 값을 삭제할까요?"));
-                    if ui.button(tr("Remove server", "서버 삭제")).clicked(){save=true;}
-                    if ui.button(tr("Cancel", "취소")).clicked(){edit.remove=false;}
+                    if edit.intent.clicked(ui.add_enabled(ready&&!locked,egui::Button::new(tr("Remove server", "서버 삭제")))){pick(Action::ConfirmRemove);}
+                    if ui.button(tr("Cancel", "취소")).clicked(){pick(Action::Cancel);}
                 }else{
-                    if ui.add_enabled_ui(!locked,|ui|primary(ui,Icon::Check,tr("Save", "저장"))).inner.clicked(){save=true;}
-                    if button(ui,Icon::Back,tr("Cancel", "취소"),false).clicked(){close=true;}
-                    if edit.original.is_some()&&ui.button(tr("Remove", "삭제")).clicked(){edit.remove=true;}
+                    if edit.intent.clicked(ui.add_enabled_ui(ready&&!locked,|ui|primary(ui,Icon::Check,tr("Save", "저장"))).inner){pick(Action::Save);}
+                    if button(ui,Icon::Back,tr("Cancel", "취소"),false).clicked(){pick(Action::Back);}
+                    if edit.original.is_some()&&edit.intent.clicked(ui.add_enabled(ready&&edit.lock(policy,false).is_none(),egui::Button::new(tr("Remove", "삭제")))){pick(Action::BeginRemove);}
                 }
-            });
+            }));
         });
-        if close {
+        let Some(action) = action else { return };
+        if action == Action::Back {
             state.editor = None;
             state.error = None;
             return;
         }
-        if save {
-            let scope = scoped(&self.config["settings"], &self.project, state.scope);
-            match edit.patch(&scope) {
-                Err(e) => state.error = Some(e),
-                Ok(patch) => {
-                    state.candidates = false;
-                    self.save_agent_patch(patch);
+        if action == Action::Cancel || busy || !self.editor_ready(clock) {
+            self.settings.agents.editor.as_mut().unwrap().retire();
+            return;
+        }
+        let state = &mut self.settings.agents;
+        let edit = state.editor.as_mut().unwrap();
+        let confirming = edit.remove;
+        edit.edited();
+        if confirming != (action == Action::ConfirmRemove)
+            || edit
+                .lock(Policy::from_config(&self.config), action == Action::Save)
+                .is_some()
+        {
+            return;
+        }
+        let patch = match action {
+            Action::BeginRemove => {
+                edit.remove = edit.original.is_some();
+                return;
+            }
+            Action::ConfirmRemove => {
+                let Some(old) = &edit.original else { return };
+                json!({"mcpServers":{(old):null}})
+            }
+            Action::Save => {
+                let scope = scoped(&self.config["settings"], &self.project, state.scope);
+                match edit.patch(&scope) {
+                    Err(e) => {
+                        state.error = Some(e);
+                        return;
+                    }
+                    Ok(patch) => patch,
                 }
             }
+            Action::Back | Action::Cancel => return,
+        };
+        if self.jobs.provider_catalog_ready(clock) {
+            state.candidates = false;
+            self.save_agent_patch(patch);
         }
     }
+
     pub(in crate::settings::agents) fn import_servers(&mut self, ui: &mut Ui) {
         let t = &mut self.settings.agents;
         caption(
@@ -425,6 +501,7 @@ impl App {
             Some(json!({"enabled":false,
             "transport":{"type":"http","url":"https://example.org/mcp","headers":[{"name":"Authorization","value":"","sensitive":true}]}})),
         ));
+        self.bind_server_editor(0);
     }
 }
 #[cfg(test)]

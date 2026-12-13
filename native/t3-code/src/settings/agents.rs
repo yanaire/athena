@@ -228,8 +228,12 @@ impl App {
         if let Some(error) = &self.settings.agents.error {
             ui.colored_label(error_color(), error.text());
         }
-        if self.settings.agents.editor.is_some() {
-            self.server_editor(ui, busy);
+        if let Some(editor) = &self.settings.agents.editor {
+            // Never let a delayed release in this editor activate a list
+            // switch (or a control on a newly opened editor) with the same ID.
+            ui.push_id(("mcp-server-editor", editor.visit_id()), |ui| {
+                self.server_editor(ui, busy);
+            });
             return;
         }
         if self.settings.agents.login.is_some() {
@@ -294,6 +298,7 @@ impl App {
             }
             self.inventory(ui,false);
         });
+        self.bind_server_editor(ui.ctx().cumulative_pass_nr());
     }
     fn inventory(&mut self, ui: &mut Ui, skills: bool) {
         let t = &mut self.settings.agents;
