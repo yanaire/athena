@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::tr;
 use crate::{jobs::Jobs, panels::browser::surface::Surface};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
@@ -10,8 +11,26 @@ use tokio::sync::oneshot;
 enum Output {
     Waiting(oneshot::Receiver<anyhow::Result<t3_server::BrowserView>>),
     Live(Box<Surface>),
-    Failed(String),
+    Failed(PageFailure),
 }
+
+// Translate only local states, on paint. Even an identical message from the
+// host is still the original error and must not be translated.
+enum PageFailure {
+    Host(String),
+    Open,
+    Ended,
+}
+impl PageFailure {
+    fn text(&self) -> &str {
+        match self {
+            Self::Host(message) => message,
+            Self::Open => tr("Could not open the page.", "화면을 열지 못했습니다."),
+            Self::Ended => tr("The page connection ended.", "페이지 연결이 끝났습니다."),
+        }
+    }
+}
+
 struct Entry {
     output: Output,
     seen: Instant,
@@ -73,7 +92,7 @@ impl Pages {
             .values()
             .map(|entry| match &entry.output {
                 Output::Live(v) => v.report(),
-                Output::Failed(e) => e.clone(),
+                Output::Failed(e) => e.text().to_owned(),
                 Output::Waiting(_) => "queued".into(),
             })
             .collect::<Vec<_>>()
@@ -131,7 +150,7 @@ impl Pages {
                 chip(ui, "MCP", accent());
                 ui.strong(s(reference, "server"));
                 caption(ui, s(reference, "tool"));
-                if ui.small_button("다시 열기").clicked() {
+                if ui.small_button(tr("Reopen", "다시 열기")).clicked() {
                     reload = true;
                 }
             });
@@ -146,9 +165,11 @@ impl Pages {
                         entry.output =
                             Output::Live(Box::new(Surface::new(view, &jobs.runtime, ui.ctx())))
                     }
-                    Ok(Err(error)) => entry.output = Output::Failed(error.to_string()),
+                    Ok(Err(error)) => {
+                        entry.output = Output::Failed(PageFailure::Host(error.to_string()))
+                    }
                     Err(oneshot::error::TryRecvError::Closed) => {
-                        entry.output = Output::Failed("화면을 열지 못했습니다.".into())
+                        entry.output = Output::Failed(PageFailure::Open)
                     }
                     Err(_) => {}
                 }
@@ -168,19 +189,19 @@ impl Pages {
                         let height = view.preferred_height.unwrap_or(height).clamp(80., 2000.);
                         view.show(ui, vec2(width, height), true);
                     } else {
-                        entry.output = Output::Failed("페이지 연결이 끝났습니다.".into());
+                        entry.output = Output::Failed(PageFailure::Ended);
                     }
                 }
                 Output::Failed(error) => {
-                    ui.strong(reference["title"].as_str().unwrap_or("앱"));
-                    caption(ui, error);
-                    if ui.button("다시 열기").clicked() {
+                    ui.strong(reference["title"].as_str().unwrap_or(tr("App", "앱")));
+                    caption(ui, error.text());
+                    if ui.button(tr("Reopen", "다시 열기")).clicked() {
                         reload = true;
                     }
                 }
             }
         } else if visible {
-            if ui.button("이 결과 열기").clicked() {
+            if ui.button(tr("Open this result", "이 결과 열기")).clicked() {
                 if let Some(old) = self
                     .views
                     .iter()
@@ -226,14 +247,14 @@ fn consent(ui: &mut Ui, view: &mut Surface, compose: &mut Option<String>) {
     let kind = s(request, "kind");
     let text = s(request, "text");
     let label = match kind {
-        "link" => "브라우저에서 열기",
-        "message" => "작성창에 추가",
-        "download" => "파일 저장…",
-        _ => "도구 실행 허용",
+        "link" => tr("Open in browser", "브라우저에서 열기"),
+        "message" => tr("Add to draft", "작성창에 추가"),
+        "download" => tr("Save file…", "파일 저장…"),
+        _ => tr("Allow tool call", "도구 실행 허용"),
     };
     let mut decision = None;
     card().show(ui, |ui| {
-        ui.strong("앱 요청");
+        ui.strong(tr("App request", "앱 요청"));
         egui::ScrollArea::vertical()
             .max_height(136.)
             .show(ui, |ui| {
@@ -246,7 +267,7 @@ fn consent(ui: &mut Ui, view: &mut Surface, compose: &mut Option<String>) {
             if ui.button(label).clicked() {
                 decision = Some(true);
             }
-            if ui.button("거절").clicked() {
+            if ui.button(tr("Decline", "거절")).clicked() {
                 decision = Some(false);
             }
         });

@@ -390,7 +390,29 @@ pub(super) fn trigger(
         );
         bounds.min.x += 22.;
     }
-    label(ui, bounds, text, 14., text_color());
+    // Keep the existing hit box, anchor and fallback for long or
+    // qualified names. Only paint a complete title in the medium face.
+    let font = crate::theme::heading::font(ui.painter(), 14., true);
+    let suitable = !open
+        && ui.is_enabled()
+        && !text.is_empty()
+        && width <= bounds.width()
+        && matches!(font.family, egui::FontFamily::Name(_));
+    let title = suitable.then(|| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, text_color());
+        let format = &mut job.sections[0].format;
+        format.line_height = Some(20.);
+        format.extra_letter_spacing = 0.14; // 0.01 em to compensate native advance rounding.
+        ui.painter().layout_job(job)
+    });
+    if let Some(t) = title.filter(|t| t.size().x <= bounds.width()) {
+        let at = Align2::LEFT_CENTER.anchor_size(bounds.left_center(), t.size());
+        ui.painter()
+            .with_clip_rect(bounds.intersect(ui.clip_rect()))
+            .galley(at.min + vec2(0., 1.), t, text_color());
+    } else {
+        label(ui, bounds, text, 14., text_color());
+    }
     r.on_hover_text(full).on_disabled_hover_text(tr(
         "Checking the model catalog.",
         "모델 목록을 확인하고 있습니다.",

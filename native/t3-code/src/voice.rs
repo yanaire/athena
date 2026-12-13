@@ -1,5 +1,6 @@
 use crate::{
     app::{App, rows, s},
+    locale::{message, tr},
     theme::*,
 };
 use anyhow::{Context as _, Result, ensure};
@@ -94,7 +95,7 @@ pub struct Voice {
 struct Recording {
     start: Instant,
     mic: Option<audio::Microphone>,
-    live: String,
+    live: RecordingPreview,
     events: mpsc::Receiver<State>,
     task: tokio::task::JoinHandle<()>,
     text: String,
@@ -106,6 +107,22 @@ struct Recording {
 impl Drop for Recording {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+// Never infer a status from a provider's transcript, even if the text matches a label.
+enum RecordingPreview {
+    Transcript(String),
+    Cleaning,
+}
+impl RecordingPreview {
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Transcript(text) if text.is_empty())
+    }
+    fn text(&self) -> &str {
+        match self {
+            Self::Transcript(text) => text,
+            Self::Cleaning => tr("Cleaning up…", "문장 다듬는 중…"),
+        }
     }
 }
 enum State {
@@ -399,7 +416,7 @@ impl App {
         self.voice.recording = Some(Recording {
             start: Instant::now(),
             mic,
-            live: String::new(),
+            live: RecordingPreview::Transcript(String::new()),
             events,
             task,
             text,
@@ -523,8 +540,8 @@ impl App {
             } else {
                 for event in recording.events.try_iter() {
                     match event {
-                        State::Preview(text) => recording.live = text,
-                        State::Clean => recording.live = "문장 다듬는 중…".to_string(),
+                        State::Preview(text) => recording.live = RecordingPreview::Transcript(text),
+                        State::Clean => recording.live = RecordingPreview::Cleaning,
                         State::Failed(msg) => {
                             self.voice.error = Some(msg);
                             done = true;
@@ -600,9 +617,12 @@ impl App {
     pub fn voice_button(&mut self, ui: &mut Ui) {
         let active = self.voice.recording.is_some();
         let hint = if active {
-            "녹음 끝내기"
+            tr("Finish voice input", "녹음 끝내기")
         } else {
-            "받아쓰기 · 단축키 설정에서 변경할 수 있습니다"
+            tr(
+                "Start voice input · Change the shortcut in Keyboard shortcuts",
+                "받아쓰기 · 단축키 설정에서 변경할 수 있습니다",
+            )
         };
         let response =
             button(ui, if active { Icon::Stop } else { Icon::Mic }, "", active).on_hover_text(hint);
@@ -610,7 +630,7 @@ impl App {
             self.shortcut_voice(ui.ctx(), None);
         }
         response.context_menu(|ui| {
-            if ui.button("음성 설정").clicked() {
+            if ui.button(tr("Voice settings", "음성 설정")).clicked() {
                 ui.close();
                 self.open_settings(12);
             }
@@ -619,13 +639,16 @@ impl App {
     pub fn voice_controls(&mut self, ui: &mut Ui) {
         if let Some(provider) = self.voice.pending.clone() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("녹음을 {provider}에 보내 받아씁니다."));
-                if ui.button("녹음 시작").clicked() {
+                ui.label(message!(
+                    "Your recording will be sent to {provider} for transcription.",
+                    "녹음을 {provider}에 보내 받아씁니다."
+                ));
+                if ui.button(tr("Start recording", "녹음 시작")).clicked() {
                     self.voice.pending = None;
                     self.voice.cloud_ok = Some(provider);
                     self.start_mic(ui.ctx(), None);
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     self.voice.pending = None;
                 }
             });
@@ -633,7 +656,7 @@ impl App {
         if let Some(why) = self.voice.error.clone() {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(error_color(), why);
-                if ui.link("음성 설정").clicked() {
+                if ui.link(tr("Voice settings", "음성 설정")).clicked() {
                     self.open_settings(12);
                     self.voice.error = None;
                 }
@@ -656,7 +679,12 @@ impl App {
                     let time = state.start.elapsed().as_secs();
                     chip(
                         ui,
-                        &format!("녹음 중  {}:{:02}", time / 60, time % 60),
+                        &message!(
+                            "Recording  {}:{:02}",
+                            "녹음 중  {}:{:02}",
+                            time / 60,
+                            time % 60
+                        ),
                         error_color(),
                     );
                     let (rect, _) =
@@ -678,25 +706,25 @@ impl App {
                             },
                         );
                     }
-                    if button(ui, Icon::Check, "완료", true).clicked() {
+                    if button(ui, Icon::Check, tr("Finish", "완료"), true).clicked() {
                         stop = true;
                     }
                 } else {
                     ui.spinner();
-                    caption(ui, "받아쓰는 중");
+                    caption(ui, tr("Transcribing…", "받아쓰는 중"));
                 }
-                if button(ui, Icon::Close, "취소", false).clicked() {
+                if button(ui, Icon::Close, tr("Cancel", "취소"), false).clicked() {
                     discard = true;
                 }
             });
             if !state.live.is_empty() {
-                let latest = state
-                    .live
+                let live = state.live.text();
+                let latest = live
                     .char_indices()
                     .rev()
                     .nth(118)
-                    .map(|v| &state.live[v.0..])
-                    .unwrap_or(&state.live);
+                    .map(|v| &live[v.0..])
+                    .unwrap_or(live);
                 caption(ui, latest);
             }
         }
@@ -712,12 +740,16 @@ impl App {
                 if let Some(speaker) = &reading.output {
                     let (mut time, total, paused, _) = speaker.progress();
                     if ui
-                        .button(if paused { "계속" } else { "일시 정지" })
+                        .button(if paused {
+                            tr("Resume", "계속")
+                        } else {
+                            tr("Pause", "일시 정지")
+                        })
                         .clicked()
                     {
                         speaker.pause(!paused);
                     }
-                    if ui.button("−5초").clicked() {
+                    if ui.button(tr("−5s", "−5초")).clicked() {
                         speaker.seek(time - 5.);
                     }
                     if ui
@@ -726,7 +758,7 @@ impl App {
                     {
                         speaker.seek(time);
                     }
-                    if ui.button("+5초").clicked() {
+                    if ui.button(tr("+5s", "+5초")).clicked() {
                         speaker.seek(time + 5.);
                     }
                     let index = reading.words.partition_point(|w| w.0 <= time);
@@ -737,9 +769,16 @@ impl App {
                         ui.spinner();
                     }
                 } else {
-                    chip(ui, "시스템 음성으로 읽는 중", accent());
+                    chip(
+                        ui,
+                        tr(
+                            "Reading aloud with the system voice",
+                            "시스템 음성으로 읽는 중",
+                        ),
+                        accent(),
+                    );
                 }
-                if button(ui, Icon::Stop, "중지", true).clicked() {
+                if button(ui, Icon::Stop, tr("Stop", "중지"), true).clicked() {
                     dismiss = true;
                 }
             });

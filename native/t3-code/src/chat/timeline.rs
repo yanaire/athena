@@ -1,4 +1,6 @@
 use super::*;
+use crate::locale::tr;
+
 impl App {
     pub(super) fn provider_label(&self, ui: &mut Ui, item: &Value) {
         let run = rows(&self.detail, "runs")
@@ -46,9 +48,9 @@ impl App {
         match s(item, "type") {
             "reasoning" if self.settings.prefs.show_tools => {
                 egui::CollapsingHeader::new(if item["streaming"] == true {
-                    "검토 중…"
+                    tr("Thinking", "검토 중…")
                 } else {
-                    "검토 요약"
+                    tr("Thought", "검토 요약")
                 })
                 .id_salt(s(item, "id"))
                 .show(ui, |ui| {
@@ -61,7 +63,12 @@ impl App {
                     .iter()
                     .filter(|step| step["status"] == "completed")
                     .count();
-                egui::CollapsingHeader::new(format!("진행 상황    {done}/{}", steps.len()))
+                let title = crate::locale::message!(
+                    "Plan updated    {done}/{} completed",
+                    "진행 상황    {done}/{}",
+                    steps.len()
+                );
+                egui::CollapsingHeader::new(title)
                     .default_open(done != steps.len())
                     .id_salt(s(item, "id"))
                     .show(ui, |ui| {
@@ -88,16 +95,19 @@ impl App {
             }
             "proposed_plan" => {
                 card().show(ui, |ui| {
-                    ui.strong("제안된 계획");
+                    ui.strong(tr("Proposed plan", "제안된 계획"));
                     if let Some(file) = crate::markdown::render(ui, s(item, "markdown")) {
                         *opened = Some(file);
                     }
                     ui.horizontal_wrapped(|ui| {
-                        if item["streaming"] != true && ui.button("이 계획으로 작성").clicked()
+                        if item["streaming"] != true
+                            && ui
+                                .button(tr("Draft from plan", "이 계획으로 작성"))
+                                .clicked()
                         {
                             *use_plan = Some(s(item, "markdown").to_owned());
                         }
-                        if ui.button("계획 복사").clicked() {
+                        if ui.button(tr("Copy to clipboard", "계획 복사")).clicked() {
                             ui.ctx().copy_text(s(item, "markdown").to_owned());
                         }
                     });
@@ -105,10 +115,11 @@ impl App {
             }
             "file_change" => {
                 let name = s(item, "fileName");
-                egui::CollapsingHeader::new(format!("변경 · {name}"))
+                let title = crate::locale::message!("Changed {name}", "변경 · {name}");
+                egui::CollapsingHeader::new(title)
                     .id_salt(s(item, "id"))
                     .show(ui, |ui| {
-                        if ui.link("파일 열기").clicked() {
+                        if ui.link(tr("Open file", "파일 열기")).clicked() {
                             let path = std::path::Path::new(name);
                             *opened = Some(
                                 path.strip_prefix(self.cwd())

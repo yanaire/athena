@@ -350,16 +350,24 @@ pub fn button(ui: &mut Ui, ic: Icon, label: &str, selected: bool) -> Response {
     } else {
         size.x.ceil() + 44.
     };
-    control(ui, ic, label, vec2(width, 31.), selected, false)
+    // Only the icon-only attachment and idle voice buttons use the
+    // composer artwork. Rows, navigation glyphs and recording stay as-is.
+    let kind = if !selected && label.is_empty() && matches!(ic, Icon::Paperclip | Icon::Mic) {
+        Control::ComposerTool
+    } else {
+        Control::Normal
+    };
+    decorated(ui, ic, label, vec2(width, 31.), selected, kind, None)
 }
 pub fn row(ui: &mut Ui, ic: Icon, label: &str, selected: bool) -> Response {
-    control(
+    decorated(
         ui,
         ic,
         label,
         vec2(ui.available_width(), 34.),
         selected,
-        false,
+        Control::Normal,
+        None,
     )
 }
 pub fn primary(ui: &mut Ui, ic: Icon, label: &str) -> Response {
@@ -368,19 +376,15 @@ pub fn primary(ui: &mut Ui, ic: Icon, label: &str) -> Response {
     } else {
         ui.available_width()
     };
-    control(ui, ic, label, vec2(w, 35.), true, true)
+    decorated(ui, ic, label, vec2(w, 35.), true, Control::Primary, None)
 }
 
-fn control(
-    ui: &mut Ui,
-    ic: Icon,
-    label: &str,
-    size: Vec2,
-    selected: bool,
-    primary: bool,
-) -> Response {
-    decorated(ui, ic, label, size, selected, primary, None)
+enum Control {
+    Normal,
+    Primary,
+    ComposerTool,
 }
+
 pub(crate) struct ThreadDecoration<'a> {
     pub id: egui::Id,
     pub dot: Option<Color32>,
@@ -401,7 +405,7 @@ pub(crate) fn thread_row(
         label,
         vec2(ui.available_width(), 34.),
         selected,
-        false,
+        Control::Normal,
         thread,
     )
 }
@@ -444,13 +448,46 @@ pub(crate) fn worker_badge(p: &egui::Painter, area: Rect, count: u64) -> f32 {
     center.x - 13.
 }
 
+// The compact symbols sit inside the same native hit targets. Account
+// for the wider gap before Send with a visual inset, not a layout change.
+fn composer_tool(p: &egui::Painter, center: Pos2, ic: Icon, color: Color32) {
+    let pen = Stroke::new(1.25_f32, color);
+    let bend = |at: Pos2, radius: f32, start: f32| {
+        (0..=8).map(move |i| {
+            at + Vec2::angled((start + i as f32 / 8.) * std::f32::consts::PI) * radius
+        })
+    };
+    let mut path = Vec::with_capacity(29);
+    if ic == Icon::Mic {
+        let at = center - vec2(4., 1.);
+        p.rect_stroke(
+            Rect::from_center_size(at - vec2(0., 2.25), vec2(4., 8.5)),
+            2,
+            pen,
+            egui::StrokeKind::Middle,
+        );
+        path.push(at + vec2(4.6, -1.4));
+        path.extend(bend(at, 4.6, 0.));
+        path.push(at + vec2(-4.6, -1.4));
+        p.line_segment([at + vec2(0., 4.6), at + vec2(0., 6.5)], pen);
+    } else {
+        // Three nested half turns form the paperclip.
+        path.push(center + vec2(6.4, -0.35));
+        path.extend(bend(center + vec2(-2., 2.), 4.35, 0.25));
+        path.extend(bend(center + vec2(1.9, -3.55), 2.85, 1.25));
+        path.extend(bend(center + vec2(-2.1, 2.35), 1.35, 0.25));
+        path.push(center + vec2(2.1, -4.));
+    }
+    p.add(egui::Shape::line(path, pen));
+}
+
 fn decorated(
     ui: &mut Ui,
     ic: Icon,
     label: &str,
     size: Vec2,
     selected: bool,
-    primary: bool,
+    kind: Control,
     thread: Option<ThreadDecoration<'_>>,
 ) -> Response {
     let (rect, response) = if let Some(row) = &thread {
@@ -459,6 +496,7 @@ fn decorated(
     } else {
         ui.allocate_exact_size(size, Sense::click())
     };
+    let primary = matches!(kind, Control::Primary);
     let hover = response.hovered();
     let color = if primary {
         primary_label()
@@ -497,7 +535,16 @@ fn decorated(
     } else {
         pos2(rect.left() + 17., rect.center().y)
     };
-    icon(ui, center, ic, color);
+    if matches!(kind, Control::ComposerTool) {
+        let tint = if hover || response.has_focus() {
+            color
+        } else {
+            muted()
+        };
+        composer_tool(&p, center, ic, tint);
+    } else {
+        icon(ui, center, ic, color);
+    }
     let mut area = rect;
     area.min.x += 33.;
     area.max.x -= 6.;
