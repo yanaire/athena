@@ -82,7 +82,7 @@ export async function testDiffRepositories({
   assert.equal(await editor.inputValue(), "편집 중인 줄");
   await editor.fill("");
   await restore(open, api, "content-api-main");
-  await preview(() => panel.getByRole("button", { name: "작업 폴더", exact: true }).click(),
+  await preview(() => panel.getByRole("button", { name: "브랜치 비교", exact: true }).click(),
     api, "branch-api", "branch-range");
   await preview(() => panel.getByRole("checkbox").click(), api, "without-spaces", "branch-range", true);
   await close();

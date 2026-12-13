@@ -145,12 +145,40 @@ async function scenario({ origin, cookie, workspace }) {
       .first()
       .waitFor();
     await shot(page, "terminal");
+    // A confirmed close removes the session. Neither metadata nor the final
+    // stream event is guaranteed to reach the UI first.
+    const tabs = page.getByLabel("터미널 선택", { exact: true });
+    const options = tabs.locator("option");
+    await options.first().waitFor({ state: "attached" });
+    assert.equal(await options.count(), 1);
+    const original = await tabs.inputValue();
+    assert.ok(original);
     page.once("dialog", (dialog) => dialog.accept());
     await button("종료").click();
+    await options.first().waitFor({ state: "detached" });
+    await button("+ 새 셸").waitFor();
+    assert.equal(await button("종료").count(), 0);
+    assert.equal(await button("재시작").count(), 0);
+    assert.doesNotMatch(await page.locator(".vt").innerText(), /t3_term_23/);
+
+    // Rust UI regression: keep an exited tab, its output and explicit restart.
+    // The original writable drawer instead closes the tab on process exit.
+    await button("+ 새 셸").click();
+    await button("종료").waitFor();
+    await options.first().waitFor({ state: "attached" });
+    const fresh = await tabs.inputValue();
+    assert.ok(fresh && fresh !== original);
+    await term.focus();
+    await page.keyboard.insertText("printf 't3_exit_%d\\n' 47; exit 0");
+    await page.keyboard.press("Enter");
     await button("재시작").waitFor();
+    assert.equal(await tabs.inputValue(), fresh);
+    assert.equal(await options.count(), 1);
+    assert.equal(await button("종료").count(), 0);
+    assert.match(await page.locator(".vt").innerText(), /t3_exit_47/);
     await button("패널 닫기").click();
     console.log(
-      "OK  Revision conflict, reload and edit, terminal input, VT output and shell shutdown",
+      "OK  Revision conflict, reload and edit; terminal close removes the tab, shell exit keeps output and restart",
     );
     await button("대화 메뉴").click();
     await button("읽지 않음으로 표시").click();

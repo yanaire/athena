@@ -3,6 +3,7 @@
 use serde_json::Value;
 #[path = "../../common/awareness.rs"]
 pub mod awareness;
+pub mod diff_commits;
 pub mod diff_repositories;
 #[path = "../../common/managed_ui.rs"]
 pub mod managed_ui;

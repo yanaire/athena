@@ -1,6 +1,7 @@
 //! A read-only Diff lives inside (not instead of) the file explorer. Switching
 //! the preview cannot re-key the editor or change the cwd of file operations.
 use super::*;
+use crate::diff_commits::Mode;
 use crate::diff_repositories::{self as repositories, Repository};
 
 #[derive(Clone, PartialEq)]
@@ -28,7 +29,7 @@ pub(super) struct Changes {
     key: Option<String>,
     source: String,
     choices: Vec<Repository>,
-    branch: bool,
+    mode: Mode,
     whitespace: bool,
     items: Value,
 }
@@ -38,7 +39,10 @@ pub(super) enum Msg {
     Catalog(u64, Option<Vec<Repository>>),
     Select(String),
     Preview(u64, Reply),
-    Branch,
+    Scope(bool),
+    Commits,
+    History(u64, Reply),
+    ChooseCommit(String),
     Whitespace,
 }
 
@@ -75,6 +79,7 @@ impl Changes {
         let props = ctx.props();
         self.serial = self.serial.wrapping_add(1);
         self.items = Value::Null;
+        self.mode.leave_checkout();
         self.choices.clear();
         self.listing = false;
         self.working = false;
@@ -121,15 +126,74 @@ impl Changes {
         self.choices.iter().find(|r| r.source == self.source)
     }
 
+    fn cwd<'a>(&'a self, props: &'a Props) -> &'a str {
+        self.selected().map_or(&props.cwd, |r| &r.cwd)
+    }
+
+    fn can_list_commits(&self, props: &Props) -> bool {
+        !self.listing
+            && !self.working
+            && !self.fallback
+            && !props.cwd.is_empty()
+            && !props.scope.thread.is_empty()
+            && !props.scope.project.is_empty()
+            && !props.scope.environment.is_empty()
+            && props.session.permits("filesystem:read")
+    }
+
+    // Unlike the eager original, this only queries history on user intent.
+    fn list_commits(&mut self, ctx: &Context<Self>) {
+        let props = ctx.props();
+        let input = json!({"cwd":self.cwd(props)});
+        let api = props.session.bus.clone();
+        self.serial = self.serial.wrapping_add(1);
+        let serial = self.serial;
+        self.items = Value::Null;
+        self.mode = Mode::Loading;
+        ctx.link().send_future(async move {
+            Msg::History(serial, api.request("review.getBranchCommits", input).await)
+        });
+    }
+
+    fn commit_control(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        match &self.mode {
+            Mode::Loading => html! {<small role="status">{"커밋 목록을 불러오는 중…"}</small>},
+            Mode::Failed => html! {<div class="bar">
+                <small role="status">{"커밋 정보를 확인할 수 없습니다."}</small>
+                <button onclick={link.callback(|_|Msg::Commits)}>{"다시 시도"}</button>
+            </div>},
+            Mode::Commits { rows, .. } if rows.is_empty() => {
+                html! {<small role="status">{"비교할 브랜치 커밋이 없습니다."}</small>}
+            }
+            Mode::Commits {
+                rows,
+                selected,
+                truncated,
+            } => html! {<>
+                <select class="diff-repository" aria-label="비교할 커밋"
+                    onchange={link.callback(|e| Msg::ChooseCommit(select(e)))}>
+                    <option value="" disabled=true selected={selected.is_none()}>{"커밋 선택"}</option>
+                    {for rows.iter().enumerate().map(|(index,row)|html!{
+                        <option value={row.sha.clone()} title={row.date.clone()} selected={*selected==Some(index)}>
+                            {format!("{} · {}", &row.sha[..7], row.subject)}
+                        </option>
+                    })}
+                </select>
+                if *truncated {<small>{"최근 커밋 200개까지만 표시합니다."}</small>}
+            </>},
+            _ => Html::default(),
+        }
+    }
+
     fn preview(&mut self, ctx: &Context<Self>) {
         let props = ctx.props();
         if self.listing || !props.session.permits("filesystem:read") || props.cwd.is_empty() {
             return;
         }
-        let cwd = self.selected().map_or(&props.cwd, |r| &r.cwd);
-        let request = json!({"cwd":cwd,
-            "sourceKind":if self.branch {"branch-range"} else {"working-tree"},
-            "ignoreWhitespace":self.whitespace});
+        let Some(request) = self.mode.preview(self.cwd(props), self.whitespace) else {
+            return;
+        };
         let api = props.session.bus.clone();
         self.serial = self.serial.wrapping_add(1);
         let serial = self.serial;
@@ -155,7 +219,7 @@ impl Component for Changes {
             key: None,
             source: String::new(),
             choices: vec![],
-            branch: false,
+            mode: Mode::Working,
             whitespace: false,
             items: Value::Null,
         };
@@ -182,7 +246,9 @@ impl Component for Changes {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         match msg {
             Msg::Refresh => self.refresh(ctx),
-            Msg::Catalog(serial, _) | Msg::Preview(serial, _) if serial != self.serial => {
+            Msg::Catalog(serial, _) | Msg::Preview(serial, _) | Msg::History(serial, _)
+                if serial != self.serial =>
+            {
                 return false;
             }
             Msg::Catalog(_, rows) => {
@@ -199,7 +265,11 @@ impl Component for Changes {
                 }
                 self.preview(ctx);
             }
-            Msg::Select(_) | Msg::Branch | Msg::Whitespace if self.listing => return false,
+            Msg::Select(_) | Msg::Scope(_) | Msg::ChooseCommit(_) | Msg::Whitespace
+                if self.listing =>
+            {
+                return false;
+            }
             Msg::Select(source) => {
                 if source == self.source
                     || (source.is_empty() && self.plain_root)
@@ -208,11 +278,35 @@ impl Component for Changes {
                     return false;
                 }
                 self.source = source;
+                self.mode.leave_checkout();
                 self.remember();
                 self.preview(ctx);
             }
-            Msg::Branch => {
-                self.branch = !self.branch;
+            Msg::Scope(branch) => {
+                if matches!(
+                    (&self.mode, branch),
+                    (Mode::Working, false) | (Mode::Branch, true)
+                ) {
+                    return false;
+                }
+                self.mode = if branch { Mode::Branch } else { Mode::Working };
+                self.preview(ctx);
+            }
+            Msg::Commits => {
+                if !self.can_list_commits(ctx.props())
+                    || matches!(self.mode, Mode::Loading | Mode::Commits { .. })
+                {
+                    return false;
+                }
+                self.list_commits(ctx);
+            }
+            Msg::History(_, reply) => {
+                self.mode = reply.as_ref().map_or(Mode::Failed, Mode::commits);
+            }
+            Msg::ChooseCommit(sha) => {
+                if !self.mode.choose(&sha) {
+                    return false;
+                }
                 self.preview(ctx);
             }
             Msg::Whitespace => {
@@ -222,7 +316,11 @@ impl Component for Changes {
             Msg::Preview(_, response) => {
                 self.working = false;
                 match response {
-                    Ok(items) => self.items = items,
+                    Ok(items) if self.mode.accepts(self.cwd(ctx.props()), &items) => {
+                        self.items = items
+                    }
+                    Ok(_) => self.mode = Mode::Failed,
+                    Err(_) if self.mode.viewing_commits() => self.mode = Mode::Failed,
                     // DiffPanel.tsx v0.1.15 uses the first available Git repo
                     // when the thread directory isn't one. Only the host's
                     // exact non-repository response allows this single retry.
@@ -260,13 +358,28 @@ impl Component for Changes {
                     })}
                 </select>
             }
-            <div class="bar tabs">
-                <button disabled={self.listing} onclick={link.callback(|_|Msg::Branch)}>{if self.branch{"브랜치 비교"}else{"작업 폴더"}}</button>
+            <div class="bar tabs" role="group" aria-label="변경 비교 범위">
+                {for [(false,"작업 폴더"),(true,"브랜치 비교")].into_iter().map(|(branch,label)| {
+                    let active = matches!((&self.mode,branch),(Mode::Working,false)|(Mode::Branch,true));
+                    html!{<button class={classes!(active.then_some("selected"))}
+                        aria-pressed={active.to_string()} disabled={self.listing}
+                        onclick={link.callback(move |_|Msg::Scope(branch))}>{label}</button>}
+                })}
+                <button class={classes!(self.mode.viewing_commits().then_some("selected"))}
+                    aria-pressed={self.mode.viewing_commits().to_string()}
+                    disabled={!self.can_list_commits(ctx.props()) && !self.mode.viewing_commits()}
+                    onclick={link.callback(|_|Msg::Commits)}>{"커밋"}</button>
+            </div>
+            {self.commit_control(ctx)}
+            <div class="bar">
                 <label><input disabled={self.listing} type="checkbox" checked={self.whitespace} onchange={link.callback(|_|Msg::Whitespace)}/>{"공백 제외"}</label>
                 <button class="subtle" onclick={link.callback(|_|Msg::Refresh)}>{"새로고침"}</button>
             </div>
             if self.fallback {<small role="status">{"저장소 목록을 확인하지 못해 현재 작업 폴더를 표시합니다."}</small>}
             if self.working || self.listing { {busy()} }
+            if self.items["sources"][0]["truncated"] == true {
+                <small role="status">{"파일이 커서 변경 사항의 일부만 표시합니다."}</small>
+            }
             <div class="scroll">
                 {for rows(&self.items,"sources").iter().map(|source|{
                     let diff=s(source,"diff");

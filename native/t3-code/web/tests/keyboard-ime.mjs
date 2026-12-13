@@ -2,6 +2,7 @@
 // The built Rust/WASM UI is real. HTTP, WS, PTY and guest event-stream responses
 // are in-memory fixtures; no host profile, terminal or model is started.
 import assert from "node:assert/strict";
+import { testDiffCommits } from "./diff-commits.mjs";
 import { testDiffRepositories } from "./diff-repository.mjs";
 import { testChatLayout } from "./chat-layout.mjs";
 import { testFavorites } from "./model-favorites.mjs";
@@ -137,7 +138,7 @@ try {
       if (tag === "orchestration.dispatchCommand" && payload.type?.startsWith("queued-run."))
         events.emit("queue-item", payload);
       const detail = tag === "orchestration.getThreadProjection";
-      const diff = ["workspace.listFolders", "workspace.taskFolder", "review.getDiffPreview"].includes(tag);
+      const diff = ["workspace.listFolders", "workspace.taskFolder", "review.getDiffPreview", "review.getBranchCommits"].includes(tag);
       if (tag === "review.getDiffPreview") previews.push(payload);
       if (tag === "server.updateSettings" || resume || detail || diff) {
         const finish = (exit) => ws.send(JSON.stringify({ _tag: "Exit", requestId, exit }));
@@ -578,6 +579,7 @@ try {
   assert.deepEqual(writes, ["새", "한", "한", "글", "다", "\t"]);
   console.log("OK  Terminal commits Korean text once; preedit/confirm/echo are not sent");
   await testDiffRepositories({ page, origin, streams, config, next, requests, permissions, projects, thread, shells, previews });
+  await testDiffCommits({ page, origin, streams, config, next, requests, permissions, projects, shells, previews });
   await testTerminalTabs({ page, origin, shells, streams, config, next, requests, permissions });
 
   assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(k => k.startsWith("t3/diff-repository/"))), false);
