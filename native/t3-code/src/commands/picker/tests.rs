@@ -867,3 +867,28 @@ fn pointer_highlights_current_slug_even_if_not_first_and_uses_only_display_label
     assert!(d.sent.is_empty());
     assert_eq!(d.config, before);
 }
+
+#[cfg(feature = "smoke")]
+#[test]
+fn smoke_probe_targets_the_actual_model_button() {
+    let mut d = Driver::new(true);
+    d.press(Key::Escape);
+    d.render();
+    assert!(!d.commands.picker.open());
+    let id = d
+        .commands
+        .picker
+        .trigger_id
+        .expect("instrumented model button");
+    let target = d.ctx.read_response(id).expect("current visible button");
+    assert!(target.enabled() && target.interact_rect.is_positive());
+    assert_eq!(target.interact_rect.center(), d.commands.picker.control);
+    d.click(target.interact_rect.center());
+    d.render();
+    assert!(d.commands.picker.open());
+    assert_eq!(d.matches(), ["codex"]);
+    d.press(Key::Escape);
+    d.render();
+    assert!(!d.commands.picker.open());
+    assert!(d.sent.is_empty());
+}

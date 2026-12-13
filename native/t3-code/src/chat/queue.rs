@@ -101,9 +101,23 @@ impl App {
                 self.open_settings(2);
                 ui.close();
             }
+            if !running
+                && self.sending.is_none()
+                && home::idle(&self.detail)
+                && let Some(action) = home::quick_start(ui)
+            {
+                match action {
+                    home::Start::Draft(prompt) => {
+                        self.draft.text.push_str(prompt);
+                        self.focus = true;
+                    }
+                    home::Start::Terminal => self.toggle_panel(Panel::Terminal),
+                }
+                ui.close();
+            }
         })
         .response
-        .on_hover_text("전송 방식");
+        .on_hover_text("전송 방식 및 빠른 시작");
     }
 
     pub(super) fn queue_list(&mut self, ui: &mut Ui) {

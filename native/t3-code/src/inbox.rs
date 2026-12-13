@@ -14,6 +14,8 @@ use std::{
 };
 use t3_server::awareness::{self, Phase};
 
+pub(crate) mod chrome;
+
 #[derive(Default, PartialEq, Clone, Copy)]
 enum View {
     #[default]
@@ -189,12 +191,8 @@ impl Inbox {
         });
     }
 
-    pub fn filters(&mut self, ui: &mut Ui, shell: &Value) {
-        let count = rows(shell, "threads")
-            .iter()
-            .filter(|t| listed(t) && self.pending(t) && !awareness::snoozed(t, clock()))
-            .count();
-        let label = if self.filter.is_empty() {
+    fn filter_label(&self) -> String {
+        if self.filter.is_empty() {
             VIEWS
                 .iter()
                 .find(|v| v.0 == self.view)
@@ -202,66 +200,43 @@ impl Inbox {
                 .to_owned()
         } else {
             format!("#{}", self.filter)
-        };
-        let menu = ui.add(
-            egui::Button::new(
-                RichText::new(format!(
-                    "{}     ",
-                    label.chars().take(9).collect::<String>()
-                ))
-                .size(12.)
-                .color(muted()),
-            )
-            .frame(false),
-        );
-        let p = menu.rect.right_center() - vec2(9., 0.);
-        ui.painter().add(egui::Shape::line(
-            vec![p - vec2(3.5, 1.5), p + vec2(0., 2.), p + vec2(3.5, -1.5)],
-            egui::Stroke::new(1.2_f32, muted()),
-        ));
-        egui::Popup::menu(&menu).show(|ui| {
-            ui.set_min_width(156.);
-            for (view, name) in VIEWS {
-                if ui
-                    .selectable_label(self.view == view && self.filter.is_empty(), name)
-                    .clicked()
-                {
-                    self.view = view;
-                    self.filter.clear();
-                    ui.close();
-                }
-            }
-            let tags = rows(shell, "threads")
-                .iter()
-                .flat_map(|v| rows(v, "tags"))
-                .filter_map(Value::as_str)
-                .collect::<std::collections::BTreeSet<_>>();
-            if !tags.is_empty() {
-                ui.separator();
-                caption(ui, "태그로 찾기");
-                egui::ScrollArea::vertical()
-                    .max_height(170.)
-                    .show(ui, |ui| {
-                        for tag in tags {
-                            if ui.selectable_label(self.filter == tag, tag).clicked() {
-                                self.filter = tag.into();
-                                self.view = View::All;
-                                ui.close();
-                            }
-                        }
-                    });
-            }
-        });
-        if count > 0
-            && ui
-                .small_button(RichText::new(count.to_string()).color(accent()))
-                .on_hover_text("응답이 필요한 대화")
-                .clicked()
-        {
-            self.view = View::Requests;
-            self.filter.clear();
         }
     }
+
+    fn filter_menu(&mut self, ui: &mut Ui, shell: &Value) {
+        ui.set_min_width(156.);
+        for (view, name) in VIEWS {
+            if ui
+                .selectable_label(self.view == view && self.filter.is_empty(), name)
+                .clicked()
+            {
+                self.view = view;
+                self.filter.clear();
+                ui.close();
+            }
+        }
+        let tags = rows(shell, "threads")
+            .iter()
+            .flat_map(|v| rows(v, "tags"))
+            .filter_map(Value::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        if !tags.is_empty() {
+            ui.separator();
+            caption(ui, "태그로 찾기");
+            egui::ScrollArea::vertical()
+                .max_height(170.)
+                .show(ui, |ui| {
+                    for tag in tags {
+                        if ui.selectable_label(self.filter == tag, tag).clicked() {
+                            self.filter = tag.into();
+                            self.view = View::All;
+                            ui.close();
+                        }
+                    }
+                });
+        }
+    }
+
     fn row(&self, ui: &mut Ui, t: &Value, active: bool) -> egui::Response {
         let mut ic = if !t["pinnedAt"].is_null() {
             Icon::Pin

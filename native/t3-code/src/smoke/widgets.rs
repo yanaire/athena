@@ -24,6 +24,9 @@ pub(super) enum Stage {
     New,
     Focus,
     Draft,
+    Model,
+    Dismiss,
+    Refocus,
     Reply,
     Done,
 }
@@ -37,6 +40,7 @@ pub(super) struct Walk {
     initial: String,
     project: String,
     thread: String,
+    selection: Option<Value>,
     stable: Option<Instant>,
     requested: bool,
     frames: Vec<Value>,
@@ -99,10 +103,10 @@ impl Walk {
             }));
     }
 
-    fn enter(&mut self) {
+    fn key(&mut self, key: Key) {
         self.events.extend([true, false].map(|pressed| Event::Key {
-            key: Key::Enter,
-            physical_key: Some(Key::Enter),
+            key,
+            physical_key: Some(key),
             pressed,
             repeat: false,
             modifiers: Modifiers::NONE,
@@ -223,6 +227,12 @@ impl Walk {
                 ensure!(app.thread == self.thread, "thread changed");
             }
         }
+        if let Some(selection) = &self.selection {
+            ensure!(
+                app.selection() == *selection,
+                "model or options changed while browsing"
+            );
+        }
         let editor = composer_id(&app.thread);
         match self.stage {
             Stage::Home => {
@@ -267,10 +277,51 @@ impl Walk {
                     app.draft.text == PROMPT && ctx.memory(|m| m.has_focus(editor)),
                     "draft changed or focus lost"
                 );
-                if self.capture(ctx, out, "03-draft.png")? {
-                    self.enter();
-                    self.stage = Stage::Reply;
+                let picker = &app.commands.picker;
+                let Some(id) = picker.trigger_id else {
+                    return Ok(());
+                };
+                // The catalog can still be loading when the editor first gains focus.
+                if !ctx
+                    .read_response(id)
+                    .is_some_and(|r| r.enabled() && r.interact_rect.is_positive())
+                {
+                    self.stable = None;
+                    return Ok(());
                 }
+                if self.capture(ctx, out, "03-draft.png")? {
+                    self.selection = Some(app.selection());
+                    self.click(target(ctx, id)?);
+                    self.stage = Stage::Model;
+                }
+            }
+            Stage::Model => {
+                ensure!(
+                    app.commands.picker.open() && app.draft.text == PROMPT,
+                    "model picker did not open with the draft intact"
+                );
+                if self.capture(ctx, out, "03-model.png")? {
+                    self.key(Key::Escape);
+                    self.stage = Stage::Dismiss;
+                }
+            }
+            Stage::Dismiss => {
+                ensure!(
+                    !app.commands.picker.open() && app.draft.text == PROMPT,
+                    "Escape did not dismiss the picker with the draft intact"
+                );
+                self.click(target(ctx, editor)?);
+                self.stage = Stage::Refocus;
+            }
+            Stage::Refocus => {
+                ensure!(
+                    !app.commands.picker.open()
+                        && app.draft.text == PROMPT
+                        && ctx.memory(|m| m.has_focus(editor)),
+                    "composer did not regain the same draft"
+                );
+                self.key(Key::Enter);
+                self.stage = Stage::Reply;
             }
             Stage::Reply => {
                 ensure!(
@@ -291,10 +342,10 @@ impl Walk {
                 );
                 if self.capture(ctx, out, "04-reply.png")? {
                     ensure!(
-                        self.delivered == 9 && self.frames.len() == 4,
+                        self.delivered == 17 && self.frames.len() == 5 && self.selection.is_some(),
                         "unexpected input count"
                     );
-                    let trace = json!({"driver":"egui-raw-input","newThreads":1,"turns":1,"provider":"offline","frames":self.frames});
+                    let trace = json!({"driver":"egui-raw-input","newThreads":1,"turns":1,"provider":"offline","pickerDismissed":true,"frames":self.frames});
                     std::fs::write(out.join("input.json"), serde_json::to_vec_pretty(&trace)?)?;
                     self.stage = Stage::Done;
                     ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -348,7 +399,7 @@ mod tests {
                 11 => {
                     assert_eq!(draft, PROMPT);
                     assert!(sent.is_empty());
-                    walk.enter();
+                    walk.key(Key::Enter);
                 }
                 _ => {}
             }
@@ -357,6 +408,61 @@ mod tests {
         assert_eq!(walk.delivered, 9);
         assert_eq!(sent, [PROMPT]);
         assert!(draft.is_empty());
+    }
+
+    #[test]
+    fn picker_roundtrip_keeps_input_frame_boundaries() {
+        let mut walk = Walk::default();
+        let pos = egui::pos2(20., 45.);
+        let editor = egui::pos2(110., 20.);
+        walk.click(pos);
+        walk.key(Key::Escape);
+        walk.click(editor);
+        walk.key(Key::Enter);
+        // Losing focus must not let the next app receive the remaining keys.
+        let mut raw = RawInput {
+            focused: false,
+            ..Default::default()
+        };
+        walk.raw_input(&mut raw);
+        assert!(raw.events.is_empty());
+        assert_eq!(walk.delivered, 0);
+        let mut actions = Vec::new();
+        while !walk.events.is_empty() {
+            let mut active = RawInput::default();
+            walk.raw_input(&mut active);
+            assert_eq!(active.events.len(), 1);
+            match active.events.pop().unwrap() {
+                Event::PointerMoved(to) => actions.push((to, None, None)),
+                Event::PointerButton { pos, pressed, .. } => {
+                    actions.push((pos, None, Some(pressed)))
+                }
+                Event::Key {
+                    key,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                    ..
+                } => actions.push((Pos2::ZERO, Some(key), Some(pressed))),
+                event => panic!("unexpected event: {event:?}"),
+            }
+        }
+        assert_eq!(
+            actions,
+            [
+                (pos, None, None),
+                (pos, None, Some(true)),
+                (pos, None, Some(false)),
+                (Pos2::ZERO, Some(Key::Escape), Some(true)),
+                (Pos2::ZERO, Some(Key::Escape), Some(false)),
+                (editor, None, None),
+                (editor, None, Some(true)),
+                (editor, None, Some(false)),
+                (Pos2::ZERO, Some(Key::Enter), Some(true)),
+                (Pos2::ZERO, Some(Key::Enter), Some(false))
+            ]
+        );
+        assert_eq!(walk.delivered, 10);
     }
 
     #[test]

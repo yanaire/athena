@@ -10,6 +10,7 @@ use egui::{Align, Frame, Layout, Margin, RichText, Stroke, Ui, vec2};
 use serde_json::{Value, json};
 
 mod answers;
+mod landing;
 mod pages;
 pub(crate) use pages::Pages;
 mod feedback;
@@ -18,6 +19,7 @@ mod private;
 mod rewind;
 pub use guest::Guest;
 mod handoff;
+mod home;
 pub use handoff::MoveDialog;
 pub use rewind::{Rewind, stored_drafts};
 mod related;
@@ -49,9 +51,9 @@ fn card() -> Frame {
 impl App {
     pub fn chat(&mut self, ui: &mut Ui) {
         if self.detail.is_null() {
-            ui.centered_and_justified(|ui| {
-                ui.spinner();
-            });
+            if landing::show(self, ui) {
+                self.hidden = false;
+            }
             return;
         }
         let rect = self.settings.prefs.chat_width.lane(
@@ -152,73 +154,10 @@ impl App {
                 .layout(Layout::top_down(Align::Min)),
         );
         area.set_clip_rect(space.intersect(ui.clip_rect()));
-        if rows(&self.detail, "turnItems").is_empty()
-            && rows(&self.detail, "visibleTurnItems").is_empty()
-        {
-            self.welcome(&mut area);
+        if home::idle(&self.detail) && self.sending.is_none() {
+            home::message(&mut area);
         } else {
             self.timeline(&mut area);
-        }
-    }
-
-    fn welcome(&mut self, ui: &mut Ui) {
-        let room = ui.available_height();
-        ui.add_space(((room - 236.) * 0.54).max(3.));
-        ui.vertical_centered(|ui| {
-            if room > 230. {
-                ui.add(egui::Image::new((self.logo.id(), vec2(66., 66.))).corner_radius(16));
-                ui.add_space(11.);
-            }
-            ui.label(
-                RichText::new("어디서 시작할까요?")
-                    .size(if ui.available_width() > 400. {
-                        29.
-                    } else {
-                        22.
-                    })
-                    .strong(),
-            );
-            ui.add_space(3.);
-            ui.label(
-                RichText::new(format!("{}에서 작업 중", s(self.project_row(), "title")))
-                    .color(muted())
-                    .size(15.),
-            );
-        });
-        if room > 262. && ui.available_width() > 456. {
-            ui.add_space(22.);
-            ui.horizontal(|ui| {
-                ui.add_space(((ui.available_width() - 338.) / 2.).max(0.));
-                for (ic, title, prompt) in [
-                    (
-                        Icon::Files,
-                        "프로젝트 파악",
-                        "프로젝트 구조와 주요 진입점을 설명해 주세요.",
-                    ),
-                    (
-                        Icon::Branch,
-                        "코드 리뷰",
-                        "현재 변경 내역에서 오류나 회귀 가능성을 찾아 주세요.",
-                    ),
-                    (Icon::Terminal, "터미널 열기", ""),
-                ] {
-                    Frame::new()
-                        .stroke(Stroke::new(1_f32, border()))
-                        .corner_radius(9)
-                        .fill(surface())
-                        .inner_margin(3)
-                        .show(ui, |ui| {
-                            if button(ui, ic, title, false).clicked() {
-                                if prompt.is_empty() {
-                                    self.toggle_panel(Panel::Terminal);
-                                } else {
-                                    self.draft.text.push_str(prompt);
-                                    self.focus = true;
-                                }
-                            }
-                        });
-                }
-            });
         }
     }
 

@@ -82,6 +82,10 @@ impl Picker {
                     .on_disabled_hover_text("모델 목록을 확인하고 있습니다.")
             })
             .inner;
+        #[cfg(feature = "smoke")]
+        {
+            self.trigger_id = Some(button.id);
+        }
         #[cfg(test)]
         {
             self.control = button.interact_rect.center();

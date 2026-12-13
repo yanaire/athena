@@ -241,6 +241,8 @@ pub(crate) struct Picker {
     visit: Option<Visit>,
     epoch: u64,
     search: Option<Search>,
+    #[cfg(feature = "smoke")]
+    pub(crate) trigger_id: Option<Id>,
     #[cfg(test)]
     control: egui::Pos2,
     #[cfg(test)]

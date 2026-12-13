@@ -150,7 +150,7 @@ jobs:
           test "$#" -eq 1 && test -s "$1"
           src=$(dirname "$1")
           mkdir -p target/desktop-input-artifact
-          for file in 01-home.png 02-new.png 03-draft.png 04-reply.png input.json; do
+          for file in 01-home.png 02-new.png 03-draft.png 03-model.png 04-reply.png input.json; do
             test -s "$src/$file"
             cp "$src/$file" target/desktop-input-artifact/
           done

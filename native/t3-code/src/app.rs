@@ -14,6 +14,7 @@ use t3_server::Workspace;
 use uuid::Uuid;
 
 mod rename;
+mod window_drafts;
 
 pub(crate) struct ThreadTarget<'a> {
     pub(crate) env: &'a str,
@@ -158,8 +159,7 @@ impl App {
         let saved = workspace.window_state().unwrap_or_default();
         let mut settings = crate::settings::Settings::new(&saved);
         settings.apply(ctx);
-        let mut drafts: HashMap<String, Draft> =
-            serde_json::from_value(saved["drafts"].clone()).unwrap_or_default();
+        let mut drafts = window_drafts::restore(&saved["drafts"]);
         let draft = drafts
             .remove(s(&initial, "bootstrapThreadId"))
             .unwrap_or_default();
@@ -242,7 +242,8 @@ impl App {
                 .extend(sending.attachments.iter().cloned());
         }
         drafts.retain(|_, draft| !draft.text.is_empty() || !draft.attachments.is_empty());
-        let state = json!({"drafts":drafts,"diffRepositories":self.diff_repositories,"forgeDrafts":self.forge.draft_book(),"cwd":self.project_row()["workspaceRoot"],"thread":self.thread,"hidden":self.hidden,"preferences":self.settings.prefs});
+        let mut state = json!({"drafts":drafts,"diffRepositories":self.diff_repositories,"forgeDrafts":self.forge.draft_book(),"cwd":self.project_row()["workspaceRoot"],"thread":self.thread,"hidden":self.hidden,"preferences":self.settings.prefs});
+        window_drafts::preserve_unreadable(&self.saved["drafts"], &mut state["drafts"]);
         if state != self.saved {
             match self.jobs.workspace.save_window_state(state.clone()) {
                 Ok(()) => self.saved = state,
@@ -774,99 +775,54 @@ impl App {
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 3.;
-        ui.horizontal(|ui| {
-            ui.add(egui::Image::new((self.logo.id(), vec2(33., 33.))).corner_radius(8));
-            ui.label(RichText::new("Code · Rust").size(21.).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button(ui, Icon::Folder, "", false)
-                    .on_hover_text("프로젝트 열기  ⌘O")
-                    .clicked()
-                {
-                    self.pick_folder();
-                }
-            });
-        });
-        ui.add_space(19.);
+        use crate::inbox::chrome;
+        let controls = self.inbox.sidebar_header(
+            ui,
+            self.logo.id(),
+            &self.shell,
+            &self.project,
+            self.archived,
+            &mut self.query,
+        );
         #[cfg(feature = "smoke")]
         if let Some(smoke) = &mut self.smoke {
-            smoke.observe_new_button(ui.next_auto_id());
+            smoke.observe_new_button(controls.new_thread.id);
         }
-        if primary(ui, Icon::Plus, "새 대화")
-            .on_hover_text("⌘N")
-            .clicked()
-        {
+        if controls.open.clicked() {
+            self.pick_folder();
+        }
+        if controls.new_thread.clicked() {
             self.create(self.project.clone());
         }
-        ui.add_space(7.);
-        Frame::new()
-            .fill(surface())
-            .stroke(Stroke::new(1_f32, border()))
-            .corner_radius(8)
-            .inner_margin(Margin::symmetric(9, 6))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (area, _) = ui.allocate_exact_size(vec2(16., 18.), egui::Sense::hover());
-                    icon(ui, area.center(), Icon::Search, muted());
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("대화 검색")
-                            .desired_width(ui.available_width())
-                            .frame(false),
-                    );
-                    if self.commands.search_focus {
-                        r.request_focus();
-                        self.commands.search_focus = false;
-                    }
-                    if r.changed() {
-                        if self.query.trim().is_empty() {
-                            self.results = Value::Null;
-                        } else {
-                            self.load(
-                                Job::Search,
-                                "orchestration.searchThreads",
-                                json!({"query":self.query.trim(),"limit":50}),
-                            );
-                        }
-                    }
-                });
-            });
-        ui.add_space(7.);
-        self.forge_nav(ui);
-        ui.add_space(12.);
-        ui.horizontal(|ui| {
-            if !self.archived && self.query.is_empty() {
-                self.inbox.filters(ui, &self.shell);
+        if std::mem::take(&mut self.commands.search_focus) {
+            controls.search.request_focus();
+        }
+        if controls.archive.clicked() {
+            self.settings.park_project();
+            self.archived = !self.archived;
+            self.query.clear();
+            self.results = Value::Null;
+            self.refresh();
+        } else if controls.search.changed() {
+            if self.query.trim().is_empty() {
+                self.results = Value::Null;
             } else {
-                caption(
-                    ui,
-                    if self.archived {
-                        "보관된 대화"
-                    } else {
-                        "검색 결과"
-                    },
+                self.load(
+                    Job::Search,
+                    "orchestration.searchThreads",
+                    json!({"query":self.query.trim(),"limit":50}),
                 );
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button(ui, Icon::Archive, "", self.archived)
-                    .on_hover_text("보관함")
-                    .clicked()
-                {
-                    self.settings.park_project();
-                    self.archived = !self.archived;
-                    self.query.clear();
-                    self.refresh();
-                }
-            });
-        });
-        let threads = if self.query.trim().is_empty() {
+        }
+        let searching = !self.query.trim().is_empty();
+        let threads = if !searching {
             rows(&self.shell, "threads")
         } else {
             rows(&self.results, "threads")
         }
         .to_vec();
         let projects = rows(&self.shell, "projects").to_vec();
-        let height = (ui.available_height() - 65.).max(50.);
+        let height = (ui.available_height() - chrome::FOOTER_HEIGHT).max(50.);
         egui::ScrollArea::vertical()
             .max_height(height)
             .auto_shrink([false, false])
@@ -874,9 +830,9 @@ impl App {
                 let now = chrono::Utc::now().timestamp_millis();
                 let mut visible = threads
                     .iter()
-                    .filter(|t| self.inbox.visible(t, self.archived, &self.query, now))
+                    .filter(|t| self.inbox.visible(t, self.archived, self.query.trim(), now))
                     .collect::<Vec<_>>();
-                if self.query.is_empty() {
+                if !searching {
                     self.inbox.sort(&mut visible, now);
                 }
                 if visible.is_empty() {
@@ -895,15 +851,13 @@ impl App {
                         .copied()
                         .filter(|r| r["projectId"] == pid)
                         .collect::<Vec<_>>();
-                    if group.is_empty()
-                        && (!self.query.is_empty() || self.archived || self.inbox.filtered())
-                    {
+                    if group.is_empty() && (searching || self.archived || self.inbox.filtered()) {
                         continue;
                     }
                     let mut expanded = true;
                     ui.horizontal(|ui| {
                         let r = control_project(ui, s(project, "title"), pid == self.project);
-                        let collapse = self.query.is_empty() && self.inbox.collapsed.contains(pid);
+                        let collapse = !searching && self.inbox.collapsed.contains(pid);
                         expanded = !collapse;
                         if collapse {
                             ui.painter().text(
@@ -938,10 +892,19 @@ impl App {
                                 self.create(pid.into());
                             }
                         }
-                        if button(ui, Icon::Plus, "", false)
-                            .on_hover_text("여기에 대화 추가")
-                            .clicked()
-                        {
+                        let add = ui
+                            .push_id(("sidebar-project-create", pid), |ui| {
+                                button(ui, Icon::Plus, "", false)
+                            })
+                            .inner;
+                        add.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                add.enabled(),
+                                format!("{}에 대화 추가", s(project, "title")),
+                            )
+                        });
+                        if add.on_hover_text("여기에 대화 추가").clicked() {
                             self.create(pid.into());
                         }
                     });
@@ -953,31 +916,21 @@ impl App {
                     ui.add_space(12.);
                 }
             });
-        ui.add_space(12.);
-        ui.separator();
-        ui.add_space(8.);
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(11., 16.), egui::Sense::hover());
-            ui.painter().circle_filled(rect.center(), 3.5, success());
-            if ui
-                .add(egui::Button::new("설정").frame(false))
-                .on_hover_text("⌘,")
-                .clicked()
-            {
-                self.open_settings(0);
-            }
-            if ui.add(egui::Button::new("프로젝트").frame(false)).clicked() {
-                self.open_settings(1);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button(ui, Icon::Search, "", false)
-                    .on_hover_text("명령 팔레트   ⌘K")
-                    .clicked()
-                {
-                    self.show_palette();
-                }
-            });
-        });
+        let line = ui.cursor().left_top() + vec2(0., 1.);
+        ui.painter().line_segment(
+            [line, line + vec2(ui.available_width(), 0.)],
+            Stroke::new(1_f32, border()),
+        );
+        let utilities = chrome::footer(ui, |ui| self.forge_nav(ui));
+        if utilities.settings.clicked() {
+            self.open_settings(0);
+        }
+        if utilities.project.clicked() {
+            self.open_settings(1);
+        }
+        if utilities.palette.clicked() {
+            self.show_palette();
+        }
     }
 
     fn header(&mut self, ui: &mut Ui) {
@@ -1204,7 +1157,7 @@ impl eframe::App for App {
                 .frame(
                     Frame::new()
                         .fill(side())
-                        .inner_margin(Margin::symmetric(15, 17)),
+                        .inner_margin(crate::inbox::chrome::MARGIN),
                 )
                 .show(ctx, |ui| self.sidebar(ui));
         }
