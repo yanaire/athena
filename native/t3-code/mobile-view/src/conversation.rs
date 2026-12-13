@@ -66,7 +66,7 @@ impl Conversation<'_> {
                 ("mobile-conversation", self.scope, key, feed.read_only),
                 |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    let back = self.header(ui, scale, colors);
+                    let back = header(ui, scale, colors, self.title, self.subtitle, self.back);
                     let earlier = ScrollArea::vertical()
                         .id_salt("feed")
                         .stick_to_bottom(true)
@@ -92,56 +92,63 @@ impl Conversation<'_> {
             .inner;
         Ok(action)
     }
+}
 
-    fn header(&self, ui: &mut Ui, scale: f32, colors: Colors) -> bool {
-        let padding = if self.back { 60. } else { 16. };
-        let max_width = ui.available_width() - padding - 16.;
-        let name = if self.title.trim().is_empty() {
-            "Thread"
-        } else {
-            self.title
-        };
-        let title = wrap(ui.painter(), name, 17. * scale, max_width, colors.fg, 1);
-        let sub = (!self.subtitle.trim().is_empty()).then(|| {
-            wrap(
-                ui.painter(),
-                self.subtitle,
-                13. * scale,
-                max_width,
-                colors.muted,
-                1,
-            )
-        });
-        let h = title.size().y + sub.as_ref().map_or(0., |g| g.size().y + 2.);
-        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), (h + 14.).max(58.)));
-        let p = ui.painter_at(rect);
-        let left = rect.left() + padding;
-        let y = rect.center().y - h * 0.5;
-        let sub_top = y + title.size().y + 2.;
-        p.galley(pos2(left, y), title, colors.fg);
-        if let Some(sub) = sub {
-            p.galley(pos2(left, sub_top), sub, colors.muted);
-        }
-        if !self.back {
-            return false;
-        }
-        let center = pos2(rect.left() + 28., rect.center().y);
-        let button = Rect::from_center_size(center, vec2(48., 48.));
-        let response = ui.interact(button, ui.make_persistent_id("back"), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Button, response.enabled(), "Back to threads")
-        });
-        highlight(ui, &response, false, colors);
-        p.add(Shape::line(
-            vec![
-                center + vec2(3., -7.),
-                center + vec2(-4., 0.),
-                center + vec2(3., 7.),
-            ],
-            Stroke::new(1.8_f32, colors.fg),
-        ));
-        response.clicked()
+pub(crate) fn header(
+    ui: &mut Ui,
+    scale: f32,
+    colors: Colors,
+    title: &str,
+    subtitle: &str,
+    back: bool,
+) -> bool {
+    let padding = if back { 60. } else { 16. };
+    let max_width = ui.available_width() - padding - 16.;
+    let name = if title.trim().is_empty() {
+        "Thread"
+    } else {
+        title
+    };
+    let title = wrap(ui.painter(), name, 17. * scale, max_width, colors.fg, 1);
+    let sub = (!subtitle.trim().is_empty()).then(|| {
+        wrap(
+            ui.painter(),
+            subtitle,
+            13. * scale,
+            max_width,
+            colors.muted,
+            1,
+        )
+    });
+    let h = title.size().y + sub.as_ref().map_or(0., |g| g.size().y + 2.);
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), (h + 14.).max(58.)));
+    let p = ui.painter_at(rect);
+    let left = rect.left() + padding;
+    let y = rect.center().y - h * 0.5;
+    let sub_top = y + title.size().y + 2.;
+    p.galley(pos2(left, y), title, colors.fg);
+    if let Some(sub) = sub {
+        p.galley(pos2(left, sub_top), sub, colors.muted);
     }
+    if !back {
+        return false;
+    }
+    let center = pos2(rect.left() + 28., rect.center().y);
+    let button = Rect::from_center_size(center, vec2(48., 48.));
+    let response = ui.interact(button, ui.make_persistent_id("back"), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, response.enabled(), "Back to threads")
+    });
+    highlight(ui, &response, false, colors);
+    p.add(Shape::line(
+        vec![
+            center + vec2(3., -7.),
+            center + vec2(-4., 0.),
+            center + vec2(3., 7.),
+        ],
+        Stroke::new(1.8_f32, colors.fg),
+    ));
+    response.clicked()
 }
 
 // A host theme may make faint_bg_color indistinguishable from the panel.

@@ -32,12 +32,26 @@ async fn read(
     protocol: bool,
     query: impl FnOnce(Shared) -> anyhow::Result<Value> + Send + 'static,
 ) -> Response {
+    read_with_error(host, session, headers, protocol, query, |_| {
+        StatusCode::NOT_FOUND.into_response()
+    })
+    .await
+}
+
+async fn read_with_error(
+    host: Shared,
+    session: Auth,
+    headers: HeaderMap,
+    protocol: bool,
+    query: impl FnOnce(Shared) -> anyhow::Result<Value> + Send + 'static,
+    on_error: fn(&anyhow::Error) -> Response,
+) -> Response {
     if let Err(status) = allowed(session, &headers, protocol) {
         return status.into_response();
     }
     match tokio::task::spawn_blocking(move || query(host)).await {
         Ok(Ok(value)) => Json(value).into_response(),
-        Ok(Err(_)) => StatusCode::NOT_FOUND.into_response(),
+        Ok(Err(error)) => on_error(&error),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
@@ -99,17 +113,40 @@ pub async fn thread(
     .await
 }
 
+// Only an authoritative miss may turn a client's retained thread into a
+// missing state. Other failures must keep the existing fallback behavior.
+fn bounded_error(error: &anyhow::Error) -> Response {
+    if !crate::db::Projection::is_missing(error) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "_tag":"EnvironmentResourceNotFoundError",
+            "code":"not_found","reason":"thread_not_found","traceId":crate::id()
+        })),
+    )
+        .into_response()
+}
+
 pub async fn bounded(
     State(host): State<Shared>,
     session: Auth,
     headers: HeaderMap,
     Path(thread): Path<String>,
 ) -> Response {
-    read(host, session, headers, true, move |host| {
-        let mut snapshot = host.database.bounded(&thread)?;
-        snapshot.as_object_mut().unwrap().remove("kind");
-        Ok(snapshot)
-    })
+    read_with_error(
+        host,
+        session,
+        headers,
+        true,
+        move |host| {
+            let mut snapshot = host.database.bounded(&thread)?;
+            snapshot.as_object_mut().unwrap().remove("kind");
+            Ok(snapshot)
+        },
+        bounded_error,
+    )
     .await
 }
 
@@ -161,5 +198,28 @@ pub async fn pull_diff(
         Ok(Ok(value))=>Json(value).into_response(),
         Ok(Err(error))=>(StatusCode::SERVICE_UNAVAILABLE,Json(json!({"_tag":"PullRequestOperationError","operation":"diff","detail":error.to_string()}))).into_response(),
         Err(_)=>StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_projection_absence_may_mark_a_bounded_thread_missing() {
+        for error in [
+            anyhow::anyhow!("Unknown thread"),
+            anyhow::Error::new(rusqlite::Error::QueryReturnedNoRows).context("Unknown thread"),
+            anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::Interrupted)),
+        ] {
+            let response = bounded_error(&error);
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert!(
+                axum::body::to_bytes(response.into_body(), 1024)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
 }

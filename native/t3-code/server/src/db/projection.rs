@@ -6,7 +6,26 @@ mod working;
 // added by clients newer than this host when unrelated metadata changes.
 pub(crate) struct Projection(pub Value);
 
+// Preserve the existing diagnostic while distinguishing a missing projection
+// from an unrelated query returning no rows (for example the revision read).
+#[derive(Debug)]
+struct ThreadLookup;
+
+impl std::fmt::Display for ThreadLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Unknown thread")
+    }
+}
+
 impl Projection {
+    pub(crate) fn is_missing(error: &anyhow::Error) -> bool {
+        error.is::<ThreadLookup>()
+            && matches!(
+                error.downcast_ref::<rusqlite::Error>(),
+                Some(rusqlite::Error::QueryReturnedNoRows)
+            )
+    }
+
     pub fn new(thread: &str, project: &str, input: &Value) -> Result<Self> {
         crate::policy::check_mode(required(input, "runtimeMode")?)?;
         let selection = &input["modelSelection"];
@@ -39,7 +58,7 @@ impl Projection {
     pub fn load(db: &Connection, thread: &str) -> Result<Self> {
         let data:String=db.query_row("SELECT threads.data FROM threads JOIN projects ON threads.project=projects.id
             WHERE threads.id=? AND summary->>'deletedAt' IS NULL AND projects.data->>'deletedAt' IS NULL",[thread],|r|r.get(0))
-            .context("Unknown thread")?;
+            .context(ThreadLookup)?;
         Ok(Self(serde_json::from_str(&data)?))
     }
 

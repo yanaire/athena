@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod conversation;
+pub mod host;
 mod paint;
 mod row;
 

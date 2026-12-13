@@ -18,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 use tower_http::services::{ServeDir, ServeFile};
 
 #[cfg(test)]
+mod bounded_read_tests;
+#[cfg(test)]
 mod history_tests;
 #[cfg(all(test, debug_assertions, t3_dev_policy))]
 mod managed_tests;
