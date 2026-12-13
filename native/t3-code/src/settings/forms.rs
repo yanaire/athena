@@ -1,5 +1,6 @@
 //! Small controls shared by task, workflow and project editors.
 use super::*;
+use crate::{chat::known_mode_label, locale::tr};
 
 pub(crate) mod keybindings;
 
@@ -43,16 +44,30 @@ pub(crate) fn checkbox(ui: &mut Ui, value: &mut Value, key: &str, label: &str) {
         value[key] = json!(state);
     }
 }
-pub(crate) fn model(ui: &mut Ui, config: &Value, value: &mut Value) {
+// The server explicitly reports no modes when a driver is blocked. An empty
+// list is not a wildcard, and a stale or ambiguous instance is not a match.
+fn task_modes<'a>(config: &'a Value, instance: &str) -> &'a [Value] {
+    let mut matches = rows(config, "providers")
+        .iter()
+        .filter(|p| s(p, "instanceId") == instance);
+    match (matches.next(), matches.next()) {
+        (Some(provider), None) if !instance.is_empty() && provider["enabled"] == true => {
+            rows(provider, "supportedRuntimeModes")
+        }
+        _ => &[],
+    }
+}
+
+pub(crate) fn model(ui: &mut Ui, config: &Value, value: &mut Value) -> bool {
     let selection = &mut value["modelSelection"];
     ui.horizontal_wrapped(|ui| {
-        ui.label("모델");
+        ui.label(tr("Model", "모델"));
         egui::ComboBox::from_id_salt("model-selection")
             .width(183.)
             .selected_text(s(selection, "instanceId"))
             .show_ui(ui, |ui| {
                 for p in rows(config, "providers") {
-                    if p["enabled"] == false {
+                    if p["enabled"] != true {
                         continue;
                     }
                     caption(ui, s(p, "displayName"));
@@ -66,43 +81,69 @@ pub(crate) fn model(ui: &mut Ui, config: &Value, value: &mut Value) {
                     ui.separator();
                 }
             });
-        if text(ui, selection, "model", "모델 ID", 220.).changed() {
+        if text(ui, selection, "model", tr("Model ID", "모델 ID"), 220.).changed() {
             selection.as_object_mut().unwrap().remove("options");
         }
     });
-    let provider = rows(config, "providers")
-        .iter()
-        .find(|p| p["instanceId"] == selection["instanceId"]);
-    let supported = provider
-        .map(|p| rows(p, "supportedRuntimeModes"))
-        .unwrap_or_default();
+    let supported = task_modes(config, s(selection, "instanceId"));
     let policy = Policy::from_config(config);
     ui.horizontal_wrapped(|ui| {
-        ui.label("권한");
-        for (mode, title) in [
-            ("approval-required", "승인 필요"),
-            ("auto-accept-edits", "편집 허용"),
-            ("auto", "자동 검토"),
-            ("full-access", "전체 접근"),
+        ui.label(tr("Permissions", "권한"));
+        for mode in [
+            "approval-required",
+            "auto-accept-edits",
+            "auto",
+            "full-access",
         ] {
-            if supported.is_empty() || supported.iter().any(|v| v == mode) {
+            if let Some(title) = known_mode_label(mode)
+                && supported.iter().any(|v| v == mode)
+            {
                 ui.add_enabled_ui(!policy.mode_denied(mode), |ui| {
                     ui.selectable_value(&mut value["runtimeMode"], json!(mode), title);
                 });
             }
         }
         ui.separator();
-        ui.selectable_value(&mut value["interactionMode"], json!("default"), "실행");
-        ui.selectable_value(&mut value["interactionMode"], json!("plan"), "계획");
+        ui.selectable_value(
+            &mut value["interactionMode"],
+            json!("default"),
+            tr("Run", "실행"),
+        );
+        ui.selectable_value(
+            &mut value["interactionMode"],
+            json!("plan"),
+            tr("Plan", "계획"),
+        );
     });
     lock_note(ui, policy.ceiling());
-    if value["runtimeMode"] == "full-access" {
+    let mode = s(value, "runtimeMode");
+    let permitted = known_mode_label(mode).is_some()
+        && supported.iter().any(|v| v == mode)
+        && !policy.mode_denied(mode);
+    if !permitted {
         ui.colored_label(
             error_color(),
-            "전체 접근을 선택하면 에이전트가 추가 승인 없이 명령을 실행할 수 있습니다.",
+            tr(
+                "Choose an available provider and permission level before saving.",
+                "저장하려면 사용 가능한 제공자와 권한을 선택하세요.",
+            ),
         );
     }
+    if mode == "full-access" {
+        ui.colored_label(
+            error_color(),
+            tr(
+                "With full access, the agent can run commands without asking for approval.",
+                "전체 접근을 선택하면 에이전트가 추가 승인 없이 명령을 실행할 수 있습니다.",
+            ),
+        );
+    }
+    permitted
 }
+
+#[cfg(test)]
+mod model_tests;
+
 pub(crate) fn date(v: &Value) -> String {
     v.as_str()
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())

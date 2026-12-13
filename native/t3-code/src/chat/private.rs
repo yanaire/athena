@@ -6,6 +6,7 @@ use zeroize::Zeroize;
 #[derive(Default)]
 pub(super) struct Secret {
     id: String,
+    visit: Option<u64>,
     fields: BTreeMap<String, String>,
     provider: String,
     reference: String,
@@ -46,10 +47,16 @@ impl Answers {
             self.private.id = request.to_owned();
         }
         let secret = &mut self.private;
+        // A new request, thread switch or completed answer resets Secret.
+        // A held click / focused button must not follow a replacement,
+        // including a return to the same request ID. Never salt with input.
+        let visit = *secret
+            .visit
+            .get_or_insert_with(|| ui.ctx().cumulative_pass_nr());
         let fields = rows(item, "fields");
         let files = item["delivery"] == "file";
         let mut result = None;
-        card().show(ui,|ui|{
+        ui.push_id(("private-visit",visit), |ui| card().show(ui,|ui|{
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui|{
                 chip(ui,tr("Private input", "비공개 입력"),accent());
@@ -104,7 +111,7 @@ impl Answers {
                 if ui.add_enabled(enabled,egui::Button::new(tr("Decline", "거절"))).clicked(){result=Some(json!({"type":"decline"}));}
                 if !enabled{ui.spinner();}
             });
-        });
+        }));
         if result.is_some() {
             self.private = Default::default();
         }

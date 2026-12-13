@@ -147,3 +147,108 @@ fn disabled_private_controls_do_not_accept_or_decline_and_new_requests_start_emp
     );
     assert!(view.answers.private.fields.is_empty());
 }
+
+fn event(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn keyboard(key: egui::Key, pressed: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn a_held_decline_belongs_to_the_request_visit_not_the_label() {
+    activate(Language::English);
+    let a = json!({"id":"a", "label":"Same prompt","delivery":"reference"});
+    let b = json!({"id":"b", "label":"Same prompt","delivery":"reference"});
+    // Different request, A→B→A, and a different visit reusing the same request ID.
+    for route in 0..3 {
+        let mut v = View::default();
+        v.show(&a, true);
+        let pos = v.screen["Decline"];
+        assert!(
+            v.draw(&a, true, vec![Event::PointerMoved(pos), event(pos, true)])
+                .is_none()
+        );
+        let now = match route {
+            0 => &b,
+            1 => {
+                v.show(&b, true);
+                &a
+            }
+            _ => {
+                // App::switch resets Answers.
+                v.answers = Default::default();
+                &a
+            }
+        };
+        assert!(v.draw(now, true, vec![event(pos, false)]).is_none());
+        v.show(now, true);
+        assert_eq!(
+            v.choose(now, true, "Decline"),
+            Some(json!({"type":"decline"}))
+        );
+        assert!(v.draw(now, true, vec![]).is_none());
+    }
+}
+
+#[test]
+fn keyboard_confirmation_cannot_follow_a_replaced_private_card() {
+    use egui::Key;
+    activate(Language::English);
+    let a = json!({"id":"a", "label":"Same prompt","delivery":"reference","placeholder":"Example"});
+    let b = json!({"id":"b", "label":"Same prompt","delivery":"reference","placeholder":"Example"});
+    for (replace, filled) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut v = View::default();
+        v.show(&a, true);
+        assert!(v.choose(&a, true, "Example").is_none());
+        if filled {
+            assert!(
+                v.draw(&a, true, vec![Event::Text("example".into())])
+                    .is_none()
+            );
+        }
+        let field = v.ctx.memory(|m| m.focused()).unwrap();
+        assert!(
+            v.draw(
+                &a,
+                true,
+                vec![keyboard(Key::Tab, true), keyboard(Key::Tab, false)]
+            )
+            .is_none()
+        );
+        v.show(&a, true);
+        let action = v.ctx.memory(|m| m.focused()).unwrap();
+        assert_ne!(field, action);
+        let answer = v.draw(
+            if replace { &b } else { &a },
+            true,
+            vec![keyboard(Key::Enter, true), keyboard(Key::Enter, false)],
+        );
+        let expected = if filled {
+            json!({"type":"save","secret":"example"})
+        } else {
+            json!({"type":"decline"})
+        };
+        assert_eq!(answer, (!replace).then_some(expected));
+        assert!(
+            v.draw(
+                if replace { &b } else { &a },
+                true,
+                vec![keyboard(Key::Enter, true)]
+            )
+            .is_none()
+        );
+    }
+}

@@ -526,7 +526,7 @@ impl App {
         let hooks = !lock_note(ui, policy.denial("webhookTasks"));
         card(ui, |ui| choose_schedule(ui, &mut item["schedule"], hooks));
         destination(ui, &mut item, &self.shell);
-        model(ui, &self.config, &mut item);
+        let permitted = model(ui, &self.config, &mut item);
         if item["threadId"].is_string() {
             caption(
                 ui,
@@ -544,7 +544,7 @@ impl App {
                 !s(&item, "title").trim().is_empty() && !s(&item, "prompt").trim().is_empty();
             if ui
                 .add_enabled(
-                    valid && !busy && policy_ok,
+                    valid && !busy && policy_ok && permitted,
                     egui::Button::new(tr("Save task", "예약 저장")),
                 )
                 .clicked()

@@ -9,6 +9,7 @@ use crate::{
 use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
+mod binding_labels;
 mod keyboard;
 mod path_completion;
 mod picker;
@@ -187,6 +188,7 @@ fn binding_title<'a>(id: &'a str, keys: &str, query: &str) -> Option<&'a str> {
         .iter()
         .find(|&&(cmd, _, _)| id == cmd)
         .map(|&(_, en, ko)| (en, ko))
+        .or_else(|| binding_labels::names(id))
         .unwrap_or((id, id));
     // Preserve searches spanning the command name, stable ID and key chord.
     (query.is_empty()
