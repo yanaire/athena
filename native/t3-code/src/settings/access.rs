@@ -1,5 +1,6 @@
 //! Credentials are displayed once and deliberately excluded from window state.
 use super::*;
+use crate::locale::{message, tr};
 use forms::{card, date};
 use std::time::{Duration, Instant};
 use zeroize::Zeroize;
@@ -11,23 +12,27 @@ pub(super) const LEVELS: &[(&str, &str)] = &[
     ("auto", "자동"),
     ("full-access", "전체 접근"),
 ];
-const PERMISSIONS: &[(&str, &str)] = &[
-    ("orchestration:read", "대화 읽기"),
-    ("orchestration:operate", "대화 실행"),
-    ("filesystem:read", "파일 읽기"),
-    ("filesystem:write", "파일 쓰기"),
-    ("terminal:read", "터미널 읽기"),
-    ("terminal:operate", "터미널 제어"),
-    ("settings:write", "설정 변경"),
-    ("providers:manage", "제공자 관리"),
-    ("diagnostics:read", "진단 보기"),
-    ("source-control:write", "소스 제어"),
-    ("preview:operate", "미리보기 제어"),
-    ("environment:maintain", "서버 관리"),
-    ("access:read", "기기 보기"),
-    ("access:write", "권한 관리"),
-    ("relay:read", "릴레이 보기"),
-    ("relay:write", "릴레이 관리"),
+const PERMISSIONS: &[(&str, &str, &str)] = &[
+    ("orchestration:read", "View environment", "대화 읽기"),
+    ("orchestration:operate", "Operate tasks", "대화 실행"),
+    ("filesystem:read", "Read files", "파일 읽기"),
+    ("filesystem:write", "Write files", "파일 쓰기"),
+    ("terminal:read", "View terminals", "터미널 읽기"),
+    ("terminal:operate", "Use terminals", "터미널 제어"),
+    ("settings:write", "Change environment settings", "설정 변경"),
+    ("providers:manage", "Manage providers", "제공자 관리"),
+    (
+        "diagnostics:read",
+        "View diagnostics and usage",
+        "진단 보기",
+    ),
+    ("source-control:write", "Change source control", "소스 제어"),
+    ("preview:operate", "Control previews", "미리보기 제어"),
+    ("environment:maintain", "Maintain environment", "서버 관리"),
+    ("access:read", "View access", "기기 보기"),
+    ("access:write", "Manage access", "권한 관리"),
+    ("relay:read", "View relay", "릴레이 보기"),
+    ("relay:write", "Manage relay", "릴레이 관리"),
 ];
 
 #[derive(Default)]
@@ -94,7 +99,7 @@ fn scope_names(row: &Value) -> String {
         .map(|key| {
             PERMISSIONS
                 .iter()
-                .find_map(|(name, text)| (*name == key).then_some(*text))
+                .find_map(|&(name, en, ko)| (name == key).then_some(tr(en, ko)))
                 .unwrap_or(key)
         })
         .collect::<Vec<_>>()
@@ -113,8 +118,14 @@ impl Page {
         let mut action = None;
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.strong("연결 코드 만들기");
-                for (n, title) in ["T3 클라이언트", "환경 연결", "MCP 앱"].iter().enumerate()
+                ui.strong(tr("Create pairing code", "연결 코드 만들기"));
+                for (n, title) in [
+                    tr("T3 client", "T3 클라이언트"),
+                    tr("Link an environment", "환경 연결"),
+                    tr("MCP app", "MCP 앱"),
+                ]
+                .iter()
+                .enumerate()
                 {
                     ui.selectable_value(&mut self.peer, n, *title);
                 }
@@ -124,7 +135,7 @@ impl Page {
                     .desired_width(f32::INFINITY)
                     .margin(egui::Margin::symmetric(10, 7))
                     .char_limit(48)
-                    .hint_text("기기나 앱 이름 (선택)"),
+                    .hint_text(tr("Client label (optional)", "기기나 앱 이름 (선택)")),
             );
             let mut data = json!({});
             if !self.label.trim().is_empty() {
@@ -132,7 +143,13 @@ impl Page {
             }
             if self.peer == 0 {
                 ui.horizontal_wrapped(|ui| {
-                    for (i, name) in ["읽기 전용", "기본 권한", "직접 선택"].iter().enumerate()
+                    for (i, name) in [
+                        tr("Read only", "읽기 전용"),
+                        tr("Standard", "기본 권한"),
+                        tr("Custom", "직접 선택"),
+                    ]
+                    .iter()
+                    .enumerate()
                     {
                         ui.selectable_value(&mut self.permissions, i, *name);
                     }
@@ -140,19 +157,28 @@ impl Page {
                 match self.permissions {
                     0 => {
                         data["scopes"] = json!(["orchestration:read"]);
-                        caption(ui, "프로젝트와 대화를 볼 수 있습니다.");
+                        caption(
+                            ui,
+                            tr(
+                                "This client can view projects and threads.",
+                                "프로젝트와 대화를 볼 수 있습니다.",
+                            ),
+                        );
                     }
                     1 => {
                         caption(
                             ui,
-                            "파일 변경, 명령 실행, 제공자와 다른 기기 관리까지 허용합니다. 신뢰하는 기기에만 공유하세요.",
+                            tr(
+                                "This client can change files, run commands, and manage providers and other devices. Only share this code with a device you trust.",
+                                "파일 변경, 명령 실행, 제공자와 다른 기기 관리까지 허용합니다. 신뢰하는 기기에만 공유하세요.",
+                            ),
                         );
                     }
                     _ => {
                         ui.horizontal_wrapped(|ui| {
-                            for &(key, name) in PERMISSIONS {
+                            for &(key, en, ko) in PERMISSIONS {
                                 let mut active = self.custom.iter().any(|v| v == key);
-                                if ui.checkbox(&mut active, name).changed() {
+                                if ui.checkbox(&mut active, tr(en, ko)).changed() {
                                     if active {
                                         self.custom.push(key.into());
                                     } else {
@@ -168,7 +194,12 @@ impl Page {
                 ui.horizontal_wrapped(|ui| {
                     for (n, (mode, name)) in LEVELS.iter().enumerate() {
                         ui.add_enabled_ui(n == 0 || !policy.mode_denied(mode), |ui| {
-                            ui.selectable_value(&mut self.level, n, *name);
+                            let english = if *mode == "read-only" {
+                                "Read only"
+                            } else {
+                                crate::chat::known_mode_label(mode).unwrap_or("Unknown")
+                            };
+                            ui.selectable_value(&mut self.level, n, tr(english, name));
                         });
                     }
                 });
@@ -179,7 +210,10 @@ impl Page {
                 }
                 caption(
                     ui,
-                    "상대 환경이나 앱에서 작업을 시작할 때 허용할 최고 권한을 선택하세요.",
+                    tr(
+                        "Choose the highest permission level the other environment or app can use when starting a task.",
+                        "상대 환경이나 앱에서 작업을 시작할 때 허용할 최고 권한을 선택하세요.",
+                    ),
                 );
             }
             let ready = if self.peer == 0 {
@@ -190,14 +224,21 @@ impl Page {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled_ui(ready, |ui| {
-                        primary(ui, Icon::Plus, "5분간 유효한 코드 발급")
+                        primary(
+                            ui,
+                            Icon::Plus,
+                            tr(
+                                "Create code (valid for 5 minutes)",
+                                "5분간 유효한 코드 발급",
+                            ),
+                        )
                     })
                     .inner
                     .clicked()
                 {
                     action = Some(("desktop.access.pairing-token", data));
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     self.leave();
                 }
             });
@@ -220,9 +261,14 @@ impl Page {
                 ui.label(RichText::new(&code.value).monospace().size(21.).strong());
                 caption(
                     ui,
-                    &format!("{}:{:02} 남음", remaining / 60, remaining % 60),
+                    &message!(
+                        "{}:{:02} left",
+                        "{}:{:02} 남음",
+                        remaining / 60,
+                        remaining % 60
+                    ),
                 );
-                if ui.button("코드 복사").clicked() {
+                if ui.button(tr("Copy code", "코드 복사")).clicked() {
                     ui.ctx().copy_text(code.value.clone());
                 }
             });
@@ -230,19 +276,22 @@ impl Page {
             let link = format!("{origin}/pair#token={}", code.value);
             caption(
                 ui,
-                "이 코드는 한 번만 사용할 수 있습니다. 채팅이나 공개된 장소에 붙여넣지 마세요.",
+                tr(
+                    "This code works only once. Do not paste it into a chat or share it publicly.",
+                    "이 코드는 한 번만 사용할 수 있습니다. 채팅이나 공개된 장소에 붙여넣지 마세요.",
+                ),
             );
             ui.horizontal_wrapped(|ui| {
                 if !code.level {
-                    if ui.button("연결 링크 복사").clicked() {
+                    if ui.button(tr("Copy link", "연결 링크 복사")).clicked() {
                         ui.ctx().copy_text(link.clone());
                     }
-                    ui.toggle_value(&mut code.qr, "QR 코드");
+                    ui.toggle_value(&mut code.qr, tr("QR code", "QR 코드"));
                 }
-                if ui.button("코드 폐기").clicked() {
+                if ui.button(tr("Revoke code", "코드 폐기")).clicked() {
                     action = Some(("desktop.access.pairing-links/revoke", json!({"id":code.id})));
                 }
-                close = ui.button("숨기기").clicked();
+                close = ui.button(tr("Hide", "숨기기")).clicked();
             });
             if code.qr {
                 qr(ui, &link);
@@ -261,18 +310,18 @@ impl Page {
         let remote_blocked = lock_note(ui, policy.denial("remote"));
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.strong("로컬 서버");
+                ui.strong(tr("Local server", "로컬 서버"));
                 if active {
-                    chip(ui, "실행 중", success());
+                    chip(ui, tr("Running", "실행 중"), success());
                     ui.monospace(s(&self.snapshot, "origin"));
-                    if ui.button("주소 복사").clicked() {
+                    if ui.button(tr("Copy address", "주소 복사")).clicked() {
                         ui.ctx().copy_text(s(&self.snapshot, "origin").into());
                     }
                     if ui
                         .button(if self.confirm == "stop" {
-                            "연결 중지 확인"
+                            tr("Confirm stop", "연결 중지 확인")
                         } else {
-                            "중지"
+                            tr("Stop", "중지")
                         })
                         .clicked()
                     {
@@ -284,10 +333,10 @@ impl Page {
                         }
                     }
                 } else {
-                    chip(ui, "꺼짐", muted());
+                    chip(ui, tr("Off", "꺼짐"), muted());
                     ui.add(
                         egui::TextEdit::singleline(&mut self.port)
-                            .hint_text("자동 포트")
+                            .hint_text(tr("Auto port", "자동 포트"))
                             .desired_width(95.)
                             .char_limit(5),
                     );
@@ -298,7 +347,7 @@ impl Page {
                     };
                     if ui
                         .add_enabled_ui(!local_blocked && port.is_some(), |ui| {
-                            button(ui, Icon::Arrow, "서버 시작", false)
+                            button(ui, Icon::Arrow, tr("Start server", "서버 시작"), false)
                         })
                         .inner
                         .clicked()
@@ -309,14 +358,22 @@ impl Page {
             });
             caption(
                 ui,
-                "이 컴퓨터의 루프백 주소에서만 연결을 받습니다. 다른 기기에서는 같은 포트로 SSH 포워딩을 설정해야 합니다. 앱을 다시 열면 설정이 유지됩니다.",
+                tr(
+                    "The server listens only on this computer’s loopback address. To connect from another device, set up SSH forwarding on the same port. This setting persists when you reopen the app.",
+                    "이 컴퓨터의 루프백 주소에서만 연결을 받습니다. 다른 기기에서는 같은 포트로 SSH 포워딩을 설정해야 합니다. 앱을 다시 열면 설정이 유지됩니다.",
+                ),
             );
             if active {
                 if !self.form
                     && self.code.is_none()
                     && ui
                         .add_enabled_ui(!remote_blocked, |ui| {
-                            button(ui, Icon::Plus, "새 기기 또는 앱 연결", false)
+                            button(
+                                ui,
+                                Icon::Plus,
+                                tr("Pair a device or app", "새 기기 또는 앱 연결"),
+                                false,
+                            )
                         })
                         .inner
                         .clicked()
@@ -329,7 +386,10 @@ impl Page {
                 if self.confirm == "stop" {
                     caption(
                         ui,
-                        "열려 있는 원격 연결이 종료되며 발급된 권한은 유지됩니다.",
+                        tr(
+                            "Stopping the server closes active remote connections without revoking existing permissions.",
+                            "열려 있는 원격 연결이 종료되며 발급된 권한은 유지됩니다.",
+                        ),
                     );
                 }
             }
@@ -348,14 +408,21 @@ impl Page {
         let state = &self.snapshot["payload"];
         let links = rows(state, "pairingLinks");
         if !links.is_empty() {
-            heading(ui, "연결 대기 중");
+            heading(ui, tr("Pending connections", "연결 대기 중"));
             for row in links {
                 let id = s(row, "id");
                 ui.push_id(id, |ui| {
                     card(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.strong(row["label"].as_str().unwrap_or("일회용 코드"));
-                            caption(ui, &format!("{} 만료", date(&row["expiresAt"])));
+                            ui.strong(
+                                row["label"]
+                                    .as_str()
+                                    .unwrap_or(tr("One-time code", "일회용 코드")),
+                            );
+                            caption(
+                                ui,
+                                &message!("Expires {}", "{} 만료", date(&row["expiresAt"])),
+                            );
                             if let Some(code) =
                                 row["connectDeviceRequest"]["verificationCode"].as_str()
                             {
@@ -363,7 +430,10 @@ impl Page {
                                 if ui
                                     .add_enabled(
                                         policy.denial("remote").is_none(),
-                                        egui::Button::new("코드 일치 · 승인"),
+                                        egui::Button::new(tr(
+                                            "Codes match · Approve",
+                                            "코드 일치 · 승인",
+                                        )),
                                     )
                                     .clicked()
                                 {
@@ -373,7 +443,7 @@ impl Page {
                                     ));
                                 }
                             }
-                            if ui.button("폐기").clicked() {
+                            if ui.button(tr("Revoke", "폐기")).clicked() {
                                 action =
                                     Some(("desktop.access.pairing-links/revoke", json!({"id":id})));
                             }
@@ -385,7 +455,7 @@ impl Page {
         }
         let devices = rows(state, "connectDevices");
         if !devices.is_empty() {
-            heading(ui, "승인한 기기");
+            heading(ui, tr("Approved devices", "승인한 기기"));
             for row in devices {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(s(&row["client"], "label"));
@@ -394,9 +464,9 @@ impl Page {
                     let key = s(row, "proofKeyThumbprint");
                     if ui
                         .button(if self.confirm == key {
-                            "승인 취소 확인"
+                            tr("Confirm revocation", "승인 취소 확인")
                         } else {
-                            "승인 취소"
+                            tr("Revoke approval", "승인 취소")
                         })
                         .clicked()
                     {
@@ -414,13 +484,20 @@ impl Page {
         }
         let sessions = rows(state, "clientSessions");
         ui.horizontal_wrapped(|ui| {
-            heading(ui, &format!("로그인한 기기와 앱 {}", sessions.len()));
+            heading(
+                ui,
+                &message!(
+                    "Authorized clients ({})",
+                    "로그인한 기기와 앱 {}",
+                    sessions.len()
+                ),
+            );
             if sessions.len() > 1
                 && ui
                     .button(if self.confirm == "all" {
-                        "모든 세션 종료 확인"
+                        tr("Confirm sign out of all sessions", "모든 세션 종료 확인")
                     } else {
-                        "모두 로그아웃"
+                        tr("Sign out all", "모두 로그아웃")
                     })
                     .clicked()
             {
@@ -432,7 +509,10 @@ impl Page {
             }
         });
         if sessions.is_empty() {
-            caption(ui, "아직 연결된 기기가 없습니다.");
+            caption(
+                ui,
+                tr("No devices connected yet.", "아직 연결된 기기가 없습니다."),
+            );
         }
         for row in sessions {
             let client = &row["client"];
@@ -444,20 +524,20 @@ impl Page {
                             .as_str()
                             .or(client["browser"].as_str())
                             .or(client["os"].as_str())
-                            .unwrap_or("이름 없는 기기");
+                            .unwrap_or(tr("Unnamed device", "이름 없는 기기"));
                         ui.strong(label);
                         if row["connected"] == true {
-                            chip(ui, "연결됨", success());
+                            chip(ui, tr("Connected", "연결됨"), success());
                         } else {
-                            chip(ui, "오프라인", muted());
+                            chip(ui, tr("Offline", "오프라인"), muted());
                         }
                         if row["current"] == true {
-                            chip(ui, "현재 기기", accent());
+                            chip(ui, tr("This device", "현재 기기"), accent());
                         } else if ui
                             .button(if self.confirm == id {
-                                "연결 해제 확인"
+                                tr("Confirm disconnect", "연결 해제 확인")
                             } else {
-                                "연결 해제"
+                                tr("Disconnect", "연결 해제")
                             })
                             .clicked()
                         {
@@ -473,7 +553,8 @@ impl Page {
                     });
                     caption(
                         ui,
-                        &format!(
+                        &message!(
+                            "Last connected {}   ·   Expires {}",
                             "최근 접속 {}   ·   {} 만료",
                             date(
                                 row.get("lastConnectedAt")
@@ -484,7 +565,12 @@ impl Page {
                         ),
                     );
                     let scopes = scope_names(row);
-                    ui.collapsing("권한과 기기 정보", |ui| {
+                    egui::CollapsingHeader::new(tr(
+                        "Permissions and device details",
+                        "권한과 기기 정보",
+                    ))
+                    .id_salt("권한과 기기 정보")
+                    .show(ui, |ui| {
                         ui.label(scopes);
                         caption(ui, s(client, "userAgent"));
                         caption(ui, s(row, "method"));
@@ -559,10 +645,10 @@ impl App {
         }
         ui.ctx().request_repaint_after(Duration::from_secs(15));
         ui.horizontal_wrapped(|ui| {
-            heading(ui, "기기 연결");
+            heading(ui, tr("Sharing & access", "기기 연결"));
             if self.jobs.busy(Job::Connections) || busy {
                 ui.spinner();
-            } else if button(ui, Icon::Refresh, "새로고침", false).clicked() {
+            } else if button(ui, Icon::Refresh, tr("Refresh", "새로고침"), false).clicked() {
                 self.refresh_access();
             }
         });
@@ -587,7 +673,10 @@ impl App {
             &self.config,
             "enablePreviewTunnel",
             &mut enabled,
-            "원격 기기에서 로컬 서버 미리보기 허용",
+            tr(
+                "Allow remote devices to preview local servers",
+                "원격 기기에서 로컬 서버 미리보기 허용",
+            ),
         );
         if Policy::from_config(&self.config)
             .denial("previewTunnel")
@@ -595,7 +684,10 @@ impl App {
         {
             caption(
                 ui,
-                "터미널 사용 권한이 있는 기기만 이 컴퓨터의 로컬 포트에 접속할 수 있습니다. 끄면 열린 연결도 종료됩니다.",
+                tr(
+                    "Only devices with terminal access can connect to local ports on this computer. Turning this off closes active connections.",
+                    "터미널 사용 권한이 있는 기기만 이 컴퓨터의 로컬 포트에 접속할 수 있습니다. 끄면 열린 연결도 종료됩니다.",
+                ),
             );
         }
         if let Some((op, input)) = request {

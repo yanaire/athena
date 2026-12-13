@@ -88,9 +88,21 @@ pub struct Voice {
     key: Option<(Key, Instant)>,
     selection: Option<(usize, usize)>,
     new_cursor: Option<usize>,
-    pending: Option<String>,
+    pending: Option<CloudPrompt>,
+    prompt_id: u64,
     error: Option<String>,
-    cloud_ok: Option<String>,
+}
+
+// This describes a warning, never a saved grant. Do not retain draft text or keys here.
+#[derive(PartialEq)]
+struct CloudPrompt {
+    provider: String,
+    model: String,
+    environment: String,
+    project: String,
+    thread: String,
+    generation: u64,
+    clock: (i64, u64),
 }
 struct Recording {
     start: Instant,
@@ -296,8 +308,47 @@ impl Voice {
         self.pending = None;
         self.error = None;
         self.reading = None;
-        self.cloud_ok = None;
     }
+    // Only the explicit click on this prompt can authorize this invocation.
+    // Consume the prompt even if the target changed; old releases cannot consume a newer one.
+    fn cloud_gate(&mut self, current: Option<CloudPrompt>, confirm: Option<u64>) -> bool {
+        if let Some(id) = confirm {
+            return self.prompt_id == id
+                && self
+                    .pending
+                    .take()
+                    .is_some_and(|shown| Some(shown) == current);
+        }
+        if self.pending.is_none() && current.is_some() {
+            self.prompt_id = self.prompt_id.wrapping_add(1);
+            self.pending = current;
+        }
+        false
+    }
+
+    fn confirm_cloud(&mut self, ui: &mut Ui) -> Option<u64> {
+        let provider = &self.pending.as_ref()?.provider;
+        let (start, cancel) = ui
+            .push_id(("voice-consent", self.prompt_id), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(message!(
+                        "Your recording will be sent to {provider} for transcription.",
+                        "녹음을 {provider}에 보내 받아씁니다."
+                    ));
+                    let start = ui.button(tr("Start recording", "녹음 시작")).clicked();
+                    let cancel = ui.button(tr("Cancel", "취소")).clicked();
+                    (start, cancel)
+                })
+                .inner
+            })
+            .inner;
+        if cancel {
+            self.pending = None;
+            return None;
+        }
+        start.then_some(self.prompt_id)
+    }
+
     fn fail(&mut self, why: impl ToString) {
         self.error = Some(why.to_string());
     }
@@ -348,7 +399,7 @@ impl App {
                 self.open_settings(12);
                 return;
             }
-            self.start_mic(ctx, key);
+            self.start_mic(ctx, key, None);
             return;
         };
         if self.settings.prefs.voice.service == "local"
@@ -357,18 +408,49 @@ impl App {
             self.open_settings(12);
             return;
         }
-        self.start_mic(ctx, key);
+        self.start_mic(ctx, key, None);
     }
-    fn start_mic(&mut self, ctx: &Context, key: Option<Key>) {
+    fn cloud_prompt(&self) -> Option<CloudPrompt> {
+        let prefs = &self.settings.prefs.voice;
+        if prefs.service == "local"
+            || prefs.service.trim().is_empty()
+            || self.composer_covered()
+            || self.permission_pending()
+        {
+            return None;
+        }
+        let target = self.command_target()?;
+        target.resolve()?;
+        if crate::chat::prompt_pending(target.row, target.detail) {
+            return None;
+        }
+        Some(CloudPrompt {
+            provider: prefs.service.clone(),
+            model: prefs.remote_model.clone(),
+            environment: target.env.into(),
+            project: target.project.into(),
+            thread: target.thread.into(),
+            generation: target.generation,
+            clock: self.jobs.provider_clock(),
+        })
+    }
+
+    fn expire_cloud_prompt(&mut self) {
+        if self.voice.pending.is_some() && self.voice.pending != self.cloud_prompt() {
+            self.voice.pending = None;
+        }
+    }
+
+    fn start_mic(&mut self, ctx: &Context, key: Option<Key>, confirm: Option<u64>) {
+        if confirm.is_some() || self.settings.prefs.voice.service != "local" {
+            let current = self.cloud_prompt();
+            if !self.voice.cloud_gate(current, confirm) {
+                return;
+            }
+        } else if self.voice.pending.is_some() {
+            return;
+        }
         let prefs = self.settings.prefs.voice.clone();
-        if self.voice.pending.is_some() {
-            return;
-        }
-        if prefs.service != "local" && self.voice.cloud_ok.as_deref() != Some(&prefs.service) {
-            self.voice.pending = Some(prefs.service);
-            return;
-        }
-        self.voice.cloud_ok = None;
         self.voice.reading = None;
         let (tx, rx) = tokio::sync::mpsc::channel(1600);
         let mic = match audio::start(&prefs.devices, tx) {
@@ -508,6 +590,8 @@ impl App {
     }
 
     pub fn voice_tick(&mut self, ctx: &Context) {
+        // Also expire the prompt while the composer is not mounted.
+        self.expire_cloud_prompt();
         self.voice.manager.tick(
             &self.jobs,
             ctx,
@@ -637,21 +721,9 @@ impl App {
         });
     }
     pub fn voice_controls(&mut self, ui: &mut Ui) {
-        if let Some(provider) = self.voice.pending.clone() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(message!(
-                    "Your recording will be sent to {provider} for transcription.",
-                    "녹음을 {provider}에 보내 받아씁니다."
-                ));
-                if ui.button(tr("Start recording", "녹음 시작")).clicked() {
-                    self.voice.pending = None;
-                    self.voice.cloud_ok = Some(provider);
-                    self.start_mic(ui.ctx(), None);
-                }
-                if ui.button(tr("Cancel", "취소")).clicked() {
-                    self.voice.pending = None;
-                }
-            });
+        self.expire_cloud_prompt();
+        if let Some(id) = self.voice.confirm_cloud(ui) {
+            self.start_mic(ui.ctx(), None, Some(id));
         }
         if let Some(why) = self.voice.error.clone() {
             ui.horizontal_wrapped(|ui| {
@@ -891,6 +963,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod consent;
     #[test]
     fn replace_only_selected_unicode_and_leave_unrelated_content() {
         assert_eq!(
