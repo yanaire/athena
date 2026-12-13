@@ -241,7 +241,7 @@ impl App {
             })
     }
 
-    pub(super) fn thread_navigation_blocked(&self) -> bool {
+    pub(crate) fn thread_navigation_blocked(&self) -> bool {
         self.tools.dirty()
             || self.tools.panel != Panel::None
             || self.sending.is_some()

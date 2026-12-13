@@ -4,6 +4,8 @@ use super::*;
 use crate::app::Draft;
 use crate::locale::{message, tr};
 
+mod forks;
+
 // T3 composerTrigger.parseSideChatCommand + model.trimMessageText. Keep the
 // indentation of code on subsequent lines, but not slash commands or one-liners.
 fn side_prompt(text: &str) -> Option<&str> {
@@ -188,6 +190,7 @@ impl App {
                 ui.close();
             }
         }
+        forks::menu(self, ui);
         ui.separator();
     }
 

@@ -36,6 +36,7 @@ mod queue;
 pub use queue::Queue;
 mod timeline;
 mod timeline_end;
+mod turns;
 mod user_message;
 
 // The fork uses the same localized permission names in the composer,
@@ -213,8 +214,8 @@ impl App {
     }
 }
 
-// For a single, unsplit label, navigation and paint share the same visible
-// text. Don't search the destination of a link as if it were part of the label.
+// For mapped prose, navigation and painting share the same visible text.
+// Don't search the destination of a link as if it were part of the label.
 pub(crate) fn visible_find_text(item: &Value) -> Option<std::borrow::Cow<'_, str>> {
     match s(item, "type") {
         "user_message" if user_message::plain(item) => Some(s(item, "text").into()),
@@ -318,11 +319,11 @@ impl App {
         } else if home::idle(&self.detail) && self.sending.is_none() {
             home::message(&mut area);
         } else {
-            self.timeline(&mut area);
+            self.timeline(&mut area, ui);
         }
     }
 
-    fn timeline(&mut self, ui: &mut Ui) {
+    fn timeline(&mut self, ui: &mut Ui, canvas: &mut Ui) {
         let mut pages = std::mem::take(&mut self.pages);
         let mut opened = None;
         let mut turn = None;
@@ -363,6 +364,29 @@ impl App {
             || self.commands.palette
             || self.commands.picker.open()
             || self.outputs_sheet_layout(ui.ctx());
+        let mut turns = turns::Turns::begin(
+            canvas,
+            ui,
+            &self.detail,
+            turns::Visit {
+                environment: s(&self.config["environment"], "environmentId"),
+                project: &self.project,
+                thread: &self.thread,
+                generation: self.generation,
+                clock: self.jobs.provider_clock(),
+                archived: self.archived,
+            },
+            covered
+                || self.commands.ime_active()
+                || self.awaiting_composer_reply()
+                || self.permission_pending()
+                || self.rename.is_some()
+                || self.stash_open
+                || self.guest.dialog_open()
+                || self.inbox.tag_dialog_open()
+                || self.tools.review.dialog_open(),
+        );
+        let reveal = reveal || turns.as_ref().is_some_and(turns::Turns::jumping);
         let scroll = timeline_end::messages(&self.thread, reveal).show(ui,|ui|{
                 ui.set_width(ui.available_width());
                 // Keep the first row below the find bar, including at offset zero.
@@ -546,6 +570,9 @@ impl App {
                         "approval_request"|"user_input_request"=>{if item["completedAt"].is_string(){caption(ui,s(item,"prompt"));}}
                         _=>{if let Some(text)=item["text"].as_str().or(item["title"].as_str()){ui.label(text);}}
                     });
+                    if let Some(nav) = turns.as_mut() {
+                        nav.row(ui, slot, rendered.response.rect);
+                    }
                     if self.commands.scroll_to.as_deref()==Some(s(item,"id")){
                         if from_find && let Some(rect)=bounds.get() {
                             // The one-line find bar covers the top edge of the lane.
@@ -572,6 +599,9 @@ impl App {
             composer_id(&self.thread),
             covered,
         );
+        if let Some(nav) = turns {
+            nav.show(canvas, &scroll, composer_id(&self.thread));
+        }
         if let Some(text) = pages.compose.take() {
             if !self.draft.text.is_empty() {
                 self.draft.text.push_str("\n\n");

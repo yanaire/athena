@@ -316,7 +316,7 @@ fn markdown_actions_follow_the_language_but_copy_only_the_code() {
         assert!(down.copied.is_empty());
         let up = draw(vec![button_at(pos, false)]);
         assert_eq!(up.actions, Actions::default());
-        assert_eq!(up.copied, ["코드 복사 · 한글\n"]);
+        assert_eq!(up.copied, ["코드 복사 · 한글"]);
     }
 }
 

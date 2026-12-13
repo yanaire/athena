@@ -888,12 +888,16 @@ impl App {
             .to_lowercase();
         let searching = !query.is_empty();
         // Global search intentionally excludes archived conversations.
-        let threads = if self.archived || !searching {
-            rows(&self.shell, "threads")
+        let (threads, (leading, trailing)) = if self.archived || !searching {
+            (rows(&self.shell, "threads").to_vec(), Default::default())
+        } else if self.live_search_reply() {
+            (
+                rows(&self.results, "threads").to_vec(),
+                self.project_search_rows(&query),
+            )
         } else {
-            rows(&self.results, "threads")
-        }
-        .to_vec();
+            (Vec::new(), Default::default())
+        };
         let projects = rows(&self.shell, "projects").to_vec();
         let now = chrono::Utc::now().timestamp_millis();
         let preview = self.folder_preview(now);
@@ -916,8 +920,13 @@ impl App {
                     .inbox
                     .take_settled(&mut visible, &self.shell, env, preview);
                 self.prepare_sidebar_reveal(ui.ctx());
-                self.search_results(&controls.search, &visible, key);
-                if visible.is_empty() && shelf.as_ref().is_none_or(|s| s.is_empty()) {
+                self.search_results(&controls.search, &leading, &visible, &trailing, key);
+                self.show_project_hits(ui, &leading);
+                if leading.is_empty()
+                    && trailing.is_empty()
+                    && visible.is_empty()
+                    && shelf.as_ref().is_none_or(|s| s.is_empty())
+                {
                     caption(
                         ui,
                         crate::locale::tr("No threads found", "표시할 대화가 없습니다."),
@@ -934,6 +943,7 @@ impl App {
                     for t in visible {
                         self.inbox_row(ui, t);
                     }
+                    self.show_project_hits(ui, &trailing);
                     self.show_settled(ui, shelf);
                     return;
                 }
@@ -1049,6 +1059,7 @@ impl App {
                     self.show_folder(ui, folder);
                     ui.add_space(12.);
                 }
+                self.show_project_hits(ui, &trailing);
                 self.show_settled(ui, shelf);
             });
         if preview.is_none() {

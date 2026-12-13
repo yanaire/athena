@@ -2,7 +2,7 @@
 //! mounted on every pass: revealing them must not move text or steal focus.
 use super::*;
 
-mod clock;
+pub(super) mod clock;
 
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Actions {

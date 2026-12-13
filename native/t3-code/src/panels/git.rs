@@ -2,6 +2,7 @@ use super::*;
 use crate::app::id;
 use crate::locale::{message, tr};
 use std::collections::BTreeSet;
+mod folds;
 mod repositories;
 pub(crate) use repositories::RepositoryBook;
 
@@ -25,6 +26,7 @@ pub struct Review {
     tab: u8,
     whitespace: bool,
     side_by_side: bool,
+    folds: folds::Folds,
     compare: Value,
     file: String,
     history: Value,
@@ -71,6 +73,19 @@ fn short(text: &str, limit: usize) -> String {
             .take(limit.saturating_sub(1))
             .collect::<String>()
     )
+}
+
+fn patch_line(ui: &mut Ui, line: &str) {
+    let color = if line.starts_with('+') {
+        success()
+    } else if line.starts_with('-') {
+        error_color()
+    } else if line.starts_with("@@") || line.starts_with("diff ") {
+        accent()
+    } else {
+        text_color()
+    };
+    ui.add(egui::Label::new(RichText::new(line).monospace().color(color)).extend());
 }
 
 impl App {
@@ -1098,21 +1113,21 @@ impl App {
         });
         let height = ui.text_style_height(&egui::TextStyle::Monospace);
         ui.spacing_mut().item_spacing.y = 1.;
+        if let Some(scope) = folds::scope(self)
+            && self
+                .tools
+                .review
+                .folds
+                .show(ui, scope, rows(source, "files"), &lines, height)
+        {
+            return;
+        }
         egui::ScrollArea::both()
-            .id_salt(("patch", tab, &r.file))
+            .id_salt(("patch", tab, &self.tools.review.file))
             .auto_shrink([false, false])
             .show_rows(ui, height, lines.len(), |ui, range| {
                 for &line in &lines[range] {
-                    let color = if line.starts_with('+') {
-                        success()
-                    } else if line.starts_with('-') {
-                        error_color()
-                    } else if line.starts_with("@@") || line.starts_with("diff ") {
-                        accent()
-                    } else {
-                        text_color()
-                    };
-                    ui.add(egui::Label::new(RichText::new(line).monospace().color(color)).extend());
+                    patch_line(ui, line);
                 }
             });
     }

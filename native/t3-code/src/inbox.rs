@@ -512,7 +512,7 @@ impl App {
         self.list_row(ui, t, false);
     }
 
-    fn list_row(&mut self, ui: &mut Ui, t: &Value, slim: bool) {
+    fn paint_list_row(&mut self, ui: &mut Ui, t: &Value, slim: bool) -> egui::Response {
         if let Some(frame) = &mut self.inbox.navigation {
             frame.note(t);
         }
@@ -530,6 +530,12 @@ impl App {
         if tid == self.thread {
             self.reveal_sidebar_row(ui, &r, t);
         }
+        r
+    }
+
+    fn list_row(&mut self, ui: &mut Ui, t: &Value, slim: bool) {
+        let r = self.paint_list_row(ui, t, slim);
+        let tid = s(t, "id");
         if !row_release_is_valid(&r) {
             return;
         }

@@ -1,4 +1,4 @@
-//! Show the reply's update time in spare footer space. A timestamp is
+//! Show the prompt's start time or the reply's update time in spare footer space. A timestamp is
 //! decoration, not a selectable label or another entry in keyboard order.
 use super::*;
 use crate::locale::{message, tr};
@@ -22,13 +22,46 @@ pub(super) fn compact(at: NaiveDateTime, today: NaiveDate) -> String {
 }
 
 pub(super) fn show(ui: &Ui, item: &Value, id: egui::Id) {
-    let space = ui.available_rect_before_wrap();
-    if !space.is_positive() || !ui.is_rect_visible(space) || item["delivery"] == "async" {
-        return;
+    if item["delivery"] != "async" {
+        paint(
+            ui,
+            &item["updatedAt"],
+            id.with("reply-time"),
+            egui::Align2::LEFT_CENTER,
+        );
     }
-    let Ok(at) = chrono::DateTime::parse_from_rfc3339(s(item, "updatedAt")) else {
-        return;
+}
+
+pub(in crate::chat) fn prompt(ui: &mut Ui, item: &Value, owner: egui::Id) -> bool {
+    if item["delivery"] == "async" || item["streaming"] == true {
+        return false;
+    }
+    // Match the feed's startedAt ?? updatedAt. A malformed start must not
+    // make an edit look like the original send.
+    let stamp = item
+        .get("startedAt")
+        .filter(|t| !t.is_null())
+        .unwrap_or(&item["updatedAt"]);
+    let Some(rect) = paint(
+        ui,
+        stamp,
+        owner.with("prompt-time"),
+        egui::Align2::RIGHT_CENTER,
+    ) else {
+        return false;
     };
+    // Include the hover target in the row even for a one-word bubble.
+    // Use the original attribution Label’s single allocation and automatic ID.
+    ui.allocate_space(rect.size());
+    true
+}
+
+fn paint(ui: &Ui, stamp: &Value, id: egui::Id, anchor: egui::Align2) -> Option<egui::Rect> {
+    let space = ui.available_rect_before_wrap();
+    if !space.is_positive() || !ui.is_rect_visible(space) {
+        return None;
+    }
+    let at = chrono::DateTime::parse_from_rfc3339(stamp.as_str()?).ok()?;
     let text = compact(
         at.with_timezone(&Local).naive_local(),
         Local::now().date_naive(),
@@ -36,13 +69,14 @@ pub(super) fn show(ui: &Ui, item: &Value, id: egui::Id) {
     let galley = ui
         .painter()
         .layout_no_wrap(text, egui::FontId::proportional(12.), muted());
-    let rect = egui::Align2::LEFT_CENTER.anchor_size(space.left_center(), galley.size());
+    let rect = anchor.anchor_size(anchor.pos_in_rect(&space), galley.size());
     if !space.contains_rect(rect) || !ui.clip_rect().contains_rect(rect) {
-        return;
+        return None;
     }
     ui.painter().galley(rect.min, galley, muted());
-    ui.interact(rect, id.with("reply-time"), egui::Sense::hover())
+    ui.interact(rect, id, egui::Sense::hover())
         .on_hover_ui(|ui| {
-            ui.label(crate::settings::forms::date(&item["updatedAt"]));
+            ui.label(crate::settings::forms::date(stamp));
         });
+    Some(rect)
 }

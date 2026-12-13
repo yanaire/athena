@@ -3,6 +3,8 @@
 use super::{App, Value, rows, s};
 use egui::{Context, Event, Id, Key, Response, Ui};
 
+mod projects;
+
 #[derive(Default)]
 pub(super) struct Search {
     // Read-only provenance can survive opening a hit. A menu mutation cannot.
@@ -14,6 +16,8 @@ pub(super) struct Search {
     painted: bool,
     pointer: Option<egui::Pos2>,
     moved: bool,
+    project_ready: bool,
+    press: Option<(Id, egui::Rect)>,
 }
 
 fn key(row: &Value) -> Id {
@@ -24,6 +28,8 @@ impl Search {
     pub(super) fn visit_changed(&mut self) {
         self.field = None;
         self.shown = None;
+        self.project_ready = false;
+        self.press = None;
     }
 
     pub(super) fn paint(&mut self, ui: &Ui, r: &Response, row: &Value) {
@@ -132,13 +138,8 @@ impl App {
         };
     }
 
-    pub(crate) fn search_key(&mut self, ctx: &Context) -> Option<Key> {
-        let (field, pass) = self.inbox.search.field?;
-        if pass.checked_add(1) != Some(ctx.cumulative_pass_nr())
-            || self.hidden
-            || self.archived
-            || self.query.trim().is_empty()
-            || self.commands.ime_active()
+    fn search_covered(&self, ctx: &Context) -> bool {
+        self.commands.ime_active()
             || self.commands.palette
             || self.commands.picker.open()
             || self.commands.find
@@ -153,6 +154,32 @@ impl App {
             || self.outputs_sheet_layout(ctx)
             || egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
+    }
+
+    pub(crate) fn live_search_reply(&self) -> bool {
+        self.inbox
+            .search
+            .source
+            .is_some_and(|(owner, _)| owner == self.search_scope())
+            && !self.jobs.busy(super::Job::Search)
+            && self.results["threads"].is_array()
+            && self
+                .results
+                .get("environmentId")
+                .is_none_or(|id| id == s(&self.config["environment"], "environmentId"))
+            && self.results["snapshotSequence"]
+                .as_u64()
+                .zip(self.shell["snapshotSequence"].as_u64())
+                .is_some_and(|(hit, now)| hit <= now)
+    }
+
+    pub(crate) fn search_key(&mut self, ctx: &Context) -> Option<Key> {
+        let (field, pass) = self.inbox.search.field?;
+        if pass.checked_add(1) != Some(ctx.cumulative_pass_nr())
+            || self.hidden
+            || self.archived
+            || self.query.trim().is_empty()
+            || self.search_covered(ctx)
         {
             return None;
         }
@@ -170,37 +197,45 @@ impl App {
     pub(crate) fn search_results(
         &mut self,
         field: &Response,
+        leading: &[Value],
         visible: &[&Value],
+        trailing: &[Value],
         press: Option<Key>,
     ) {
         if self.archived || self.hidden || self.query.trim().is_empty() {
             self.inbox.search = Search::default();
             return;
         }
+        let pass = field.ctx.cumulative_pass_nr();
+        let current = self.live_search_reply();
+        let can_open = !(leading.is_empty() && trailing.is_empty())
+            && !self.search_covered(&field.ctx)
+            && !self.thread_navigation_blocked()
+            && self.jobs.current_revision() == self.shell["snapshotSequence"].as_u64()
+            // take_key already validated a sole Enter, including Ime::Enabled.
+            && (press == Some(Key::Enter) || super::menu::single_input(&field.ctx))
+            && field.ctx.input(|i| {
+                i.raw.dropped_files.is_empty() && i.raw_scroll_delta == egui::Vec2::ZERO
+            });
         let scope = self.search_scope();
         let state = &mut self.inbox.search;
-        state.field = Some((field.id, field.ctx.cumulative_pass_nr()));
+        let continuous = state
+            .field
+            .replace((field.id, pass))
+            .is_some_and(|(id, last)| id == field.id && last.checked_add(1) == Some(pass));
         let previous = state.shown.take();
+        state.project_ready = false;
         if state.source.is_none_or(|(owner, _)| owner != scope) {
             state.source = None;
             return;
         }
-        if self.jobs.busy(super::Job::Search)
-            || self
-                .results
-                .get("environmentId")
-                .is_some_and(|id| id != s(&self.config["environment"], "environmentId"))
-            || !self.results["snapshotSequence"]
-                .as_u64()
-                .zip(self.shell["snapshotSequence"].as_u64())
-                .is_some_and(|(hit, now)| hit <= now)
-        {
+        if !current {
             return;
         }
         // Search expands every group, but project order can differ from hit order.
         let projects = rows(&self.shell, "projects");
         let grouped: Vec<_>;
-        let list = if self.settings.prefs.grouped {
+        let server = if self.settings.prefs.grouped {
             grouped = projects
                 .iter()
                 .flat_map(|p| {
@@ -214,16 +249,26 @@ impl App {
         } else {
             visible
         };
+        let list = leading
+            .iter()
+            .chain(server.iter().copied())
+            .chain(trailing)
+            .collect::<Vec<_>>();
         if list.is_empty() {
             state.active = None;
             return;
         }
         let roots = projects.iter().fold(Id::NULL, |id, p| {
-            id.with((s(p, "id"), s(p, "workspaceRoot")))
+            id.with((
+                s(p, "id"),
+                s(p, "workspaceRoot"),
+                s(p, "title"),
+                s(p, "createdAt"),
+            ))
         });
         let stamp = Id::new((
             state.source,
-            roots,
+            (roots, leading.len(), trailing.len(), crate::locale::is_ko()),
             self.generation,
             &self.project,
             &self.thread,
@@ -231,10 +276,25 @@ impl App {
             self.settings.prefs.grouped,
             self.settings.prefs.compact,
             list.iter().fold(Id::NULL, |id, t| {
-                id.with((key(t), s(t, "title"), s(t, "updatedAt")))
+                id.with((
+                    key(t),
+                    s(t, "title"),
+                    s(t, "updatedAt"),
+                    s(t, "createdAt"),
+                    s(t, "providerInstanceId"),
+                    s(&t["modelSelection"], "instanceId"),
+                ))
             }),
         ));
         state.shown = Some(stamp);
+        state.project_ready = can_open
+            && continuous
+            && previous == Some(stamp)
+            && field.enabled()
+            && !field.changed();
+        if !state.project_ready {
+            state.press = None;
+        }
         state.painted = false;
         field.ctx.input(|i| {
             let pos = i.pointer.latest_pos();
@@ -254,21 +314,41 @@ impl App {
         state.scroll = current != Some(next) || previous.is_none();
         let row = list[next];
         state.active = Some(key(row));
-        if stable
-            && current.is_some()
-            && press == Some(Key::Enter)
+        if stable && current.is_some() && press == Some(Key::Enter) {
+            self.open_search_row(
+                &field.ctx,
+                row,
+                next < leading.len() || next >= leading.len() + server.len(),
+            );
+        }
+    }
+
+    fn open_search_row(&mut self, ctx: &Context, row: &Value, local: bool) -> bool {
+        let thread = s(row, "id");
+        let verified = if local {
+            self.inbox.search.project_ready
+                && self.live_search_reply()
+                && self.jobs.current_revision() == self.shell["snapshotSequence"].as_u64()
+                && !rows(&self.results, "threads")
+                    .iter()
+                    .any(|r| r["id"] == thread)
+        } else {
+            super::menu::unique(&self.results, thread) == Some(row)
+        };
+        if verified
             && !self.thread_navigation_blocked()
             && !self.settings.visible
             && self.settings.thread_snapshot_ready()
-            && !egui::Popup::is_any_open(&field.ctx)
-            && field.ctx.memory(|m| m.top_modal_layer().is_none())
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none())
             && row["id"] != self.thread
-            && super::menu::unique(&self.results, s(row, "id")) == Some(row)
-            && super::menu::unique(&self.shell, s(row, "id")) == Some(row)
+            && super::menu::unique(&self.shell, thread) == Some(row)
             && let Some((project, thread)) = self.validated_destination(row)
         {
             self.switch(project, thread);
+            return true;
         }
+        false
     }
 }
 

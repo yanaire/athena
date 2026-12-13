@@ -75,7 +75,7 @@ fn key(key: Key) -> Vec<Event> {
 }
 
 #[test]
-fn only_scoped_replies_wrap_and_copy_preserves_the_original() {
+fn only_scoped_replies_wrap_and_copy_preserves_spaces_before_the_final_lf() {
     let source = "   한글試験🙂https://example.test/".repeat(8) + "  \n";
     for language in [Language::English, Language::Korean] {
         activate(language);
@@ -95,7 +95,10 @@ fn only_scoped_replies_wrap_and_copy_preserves_the_original() {
             }
             assert_eq!(show(vec![]).rows, 1);
             show(mouse(row.copy, true));
-            assert_eq!(show(mouse(row.copy, false)).copied, [source.as_str()]);
+            assert_eq!(
+                show(mouse(row.copy, false)).copied,
+                [source.strip_suffix('\n').unwrap()]
+            );
             assert_eq!(show(vec![]).rows, 1);
         }
     }
@@ -140,5 +143,24 @@ fn changed_owner_and_mixed_clicks_do_not_copy_or_toggle() {
         events.extend(mouse(b, false));
         let result = show("a", events);
         assert!(result.rows > 1 && result.copied.is_empty());
+    }
+}
+
+#[test]
+fn copy_excludes_one_final_lf_only_for_reply_code() {
+    for (source, reply) in [
+        ("  한글 🙂\t \n", "  한글 🙂\t "),
+        ("one\ntwo\n\n", "one\ntwo\n"),
+        ("keep\r\n", "keep\r"),
+        ("no LF  ", "no LF  "),
+    ] {
+        for (owner, expected) in [(Some(Id::new("reply")), reply), (None, source)] {
+            let ctx = Context::default();
+            let show = |events| draw(&ctx, 310., owner, source, events);
+            let pos = show(vec![]).copy;
+            assert!(show(mouse(pos, true)).copied.is_empty());
+            assert_eq!(show(mouse(pos, false)).copied, [expected]);
+            assert!(show(vec![]).copied.is_empty());
+        }
     }
 }

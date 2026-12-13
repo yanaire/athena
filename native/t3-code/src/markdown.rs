@@ -1,12 +1,13 @@
 //! Render agent text as native widgets. Markdown and inline HTML never create
 //! a browser context and remote image links are never fetched implicitly.
-use crate::{locale::tr, theme::*};
+use crate::{commands::find::Mark, locale::tr, theme::*};
 use egui::{Color32, FontId, Frame, Label, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 
 #[derive(Default)]
-struct Block {
+struct Block<'a> {
+    mark: Mark<'a>,
     job: LayoutJob,
     list: Vec<Option<u64>>,
     quote: usize,
@@ -21,7 +22,7 @@ struct Block {
     selected: Option<String>,
 }
 
-impl Block {
+impl Block<'_> {
     fn prose(&mut self, text: &str, style: Option<&TextFormat>) {
         if let Some(style) = style
             && self.heading == 0.
@@ -87,6 +88,7 @@ impl Block {
             return;
         }
         let gap = self.list.len().saturating_sub(1) as f32 * 14.;
+        let mark = self.mark.take_paragraph(&self.job.text);
         let label = Label::new(std::mem::take(&mut self.job))
             .selectable(true)
             .wrap();
@@ -99,6 +101,8 @@ impl Block {
                     .show(ui, |ui| {
                         ui.add(label);
                     });
+            } else if mark.active() {
+                marked_label(ui, label, mark);
             } else {
                 ui.add(label);
             }
@@ -346,7 +350,9 @@ fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>) {
                             ui.data_mut(|d| d.insert_temp(id.with("code-wrapped"), wrapped));
                             ui.ctx().request_repaint();
                         } else {
-                            ui.ctx().copy_text(source.to_owned());
+                            // T3's reply Copy code excludes exactly one final LF.
+                            let code = source.strip_suffix('\n').unwrap_or(source);
+                            ui.ctx().copy_text(code.to_owned());
                         }
                     }
                 });
@@ -393,7 +399,7 @@ fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>) {
 }
 
 pub fn render(ui: &mut Ui, text: &str) -> Option<String> {
-    render_with_prose(ui, text, None, None)
+    render_with_prose(ui, text, None, None, Mark::default())
 }
 
 // Match the reply body without restyling tool results or other Markdown panels.
@@ -447,68 +453,89 @@ fn web_link(url: &str) -> bool {
         && !url.contains(char::is_whitespace)
 }
 
-// Search and paint use the same one-paragraph event stream. Do not emit
-// widgets until the entire input qualifies: a late code span, for example,
-// sends the whole message back to the normal Markdown renderer.
-fn single_reply<'a>(source: &'a str, mut emit: impl FnMut(Event<'a>)) -> Option<Cow<'a, str>> {
-    if source.contains(['\r', '\n'])
-        || source.contains(":codex-file-citation")
+// Each paragraph is a selectable label. Keep a line feed between labels
+// in the index, not as a painted character or part of a search result.
+// Real soft breaks render as spaces. Reject the whole mapping before
+// painting if any unsupported block, link or transformation is present.
+pub(crate) fn reply_text(source: &str) -> Option<Cow<'_, str>> {
+    if source.contains(":codex-file-citation")
         || source.contains(":codex-followup")
         || source.contains("::artifact-template")
     {
         return None;
     }
-    let mut events = Parser::new_ext(source, options()).into_offset_iter();
-    if !matches!(events.next(), Some((Event::Start(Tag::Paragraph), _))) {
-        return None;
-    }
     let mut rest = source;
-    let mut visible = None;
+    let mut visible: Option<String> = None;
     let mut link_label = None;
-    while let Some((event, range)) = events.next() {
-        // Plain text, including split punctuation, can borrow the source.
-        if matches!(event, Event::Start(_)) && visible.is_none() {
+    let mut inside = false;
+    let mut started = false;
+    for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        // Leave the common plain-text path allocation free after parsing.
+        if visible.is_none() && started && matches!(event, Event::Start(_) | Event::SoftBreak) {
             visible = Some(source[..source.len() - rest.len()].to_owned());
         }
-        match &event {
+        match event {
+            Event::Start(Tag::Paragraph) if !inside => {
+                if started {
+                    let suffix = rest.trim_start_matches(['\r', '\n']);
+                    if suffix.len() == rest.len() {
+                        return None;
+                    }
+                    rest = suffix;
+                    visible.as_mut()?.push('\n');
+                }
+                started = true;
+                inside = true;
+            }
+            Event::End(TagEnd::Paragraph) if inside && link_label.is_none() => inside = false,
+            _ if !inside => return None,
             Event::Text(span) => {
                 rest = rest.strip_prefix(span.as_ref())?;
                 if let Some(text) = &mut visible {
-                    text.push_str(span);
+                    text.push_str(&span);
                 }
                 if let Some(label) = &mut link_label {
                     *label |= !span.trim().is_empty();
                 }
+            }
+            Event::SoftBreak => {
+                rest = rest
+                    .strip_prefix("\r\n")
+                    .or_else(|| rest.strip_prefix('\n'))?;
+                visible.as_mut()?.push(' ');
             }
             Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => {
                 rest = rest
                     .strip_prefix("**")
                     .or_else(|| rest.strip_prefix("__"))?;
             }
+            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => {
+                rest = rest.strip_prefix(['_', '*'])?;
+            }
+            Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) => {
+                rest = rest.strip_prefix("~~")?;
+            }
             Event::Start(Tag::Link {
                 link_type: LinkType::Inline,
                 dest_url,
                 ..
-            }) if link_label.is_none() && web_link(dest_url) => {
+            }) if link_label.is_none() && web_link(&dest_url) => {
                 rest = rest.strip_prefix('[')?;
                 link_label = Some(false);
             }
             Event::End(TagEnd::Link) if link_label.take()? && rest.starts_with("](") => {
-                // Skip the parser's complete destination and optional title.
                 rest = source.get(range.end..)?;
-            }
-            Event::End(TagEnd::Paragraph) if rest.is_empty() && events.next().is_none() => {
-                return Some(visible.map_or(Cow::Borrowed(source), Cow::Owned));
             }
             _ => return None,
         }
-        emit(event);
     }
-    None
-}
-
-pub(crate) fn reply_text(source: &str) -> Option<Cow<'_, str>> {
-    single_reply(source, |_| {})
+    if !started || inside || !matches!(rest, "" | "\n" | "\r\n") {
+        return None;
+    }
+    Some(visible.map_or(
+        Cow::Borrowed(&source[..source.len() - rest.len()]),
+        Cow::Owned,
+    ))
 }
 
 pub(crate) fn render_reply_marked(
@@ -518,32 +545,25 @@ pub(crate) fn render_reply_marked(
     code_owner: egui::Id,
 ) -> Option<String> {
     let prose = reply_prose(ui, source);
-    if !mark.active() {
-        return render_with_prose(ui, source, Some(&prose), Some(code_owner));
-    }
-    let mut block = Block::default();
-    let Some(visible) = single_reply(source, |event| match event {
-        Event::Text(span) => block.prose(&span, Some(&prose)),
-        Event::Start(Tag::Strong) => block.strong = true,
-        Event::End(TagEnd::Strong) => block.strong = false,
-        Event::Start(Tag::Link { dest_url, .. }) => block.url = Some(dest_url.into_string()),
-        Event::End(TagEnd::Link) => block.finish_link(),
-        _ => {}
-    }) else {
-        return render_with_prose(ui, source, Some(&prose), Some(code_owner));
+    // A renderer can be reused outside the timeline. Do not rely on the
+    // caller to validate an arbitrary mark against this exact response.
+    let mark = if mark.active() && reply_text(source).is_none() {
+        Mark::default()
+    } else {
+        mark
     };
+    render_with_prose(ui, source, Some(&prose), Some(code_owner), mark)
+}
 
+fn marked_label(ui: &mut Ui, label: Label, mark: Mark<'_>) {
     // egui 0.33.3 Label::ui for a selectable, wrapping, non-interactive
     // label. Allocate once, then pass the very same galley and response to
     // native selection. The active row may still be entirely off screen.
-    let (pos, galley, mut response) = Label::new(std::mem::take(&mut block.job))
-        .selectable(true)
-        .wrap()
-        .layout_in_ui(ui);
+    let (pos, galley, mut response) = label.layout_in_ui(ui);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
     });
-    if !galley.elided && galley.text() == visible.as_ref() {
+    if !galley.elided {
         mark.paint(ui, pos, &galley);
     }
     if ui.is_rect_visible(response.rect) {
@@ -564,8 +584,6 @@ pub(crate) fn render_reply_marked(
             ui, &response, pos, galley, color, underline,
         );
     }
-    block.show_links(ui);
-    block.selected
 }
 
 fn render_with_prose(
@@ -573,10 +591,14 @@ fn render_with_prose(
     text: &str,
     prose: Option<&TextFormat>,
     code_owner: Option<egui::Id>,
+    mark: Mark<'_>,
 ) -> Option<String> {
     let mut block_index = 0_usize;
     let options = options();
-    let mut b = Block::default();
+    let mut b = Block {
+        mark,
+        ..Default::default()
+    };
     let mut source = String::new();
     let mut lang = None;
     for e in Parser::new_ext(text, options) {

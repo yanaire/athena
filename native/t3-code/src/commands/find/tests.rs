@@ -576,5 +576,33 @@ fn matching_crosses_inline_formatting_but_not_http_destinations() {
         assert!(visits.results(&detail, q).is_empty());
     }
     detail["turnItems"][2]["text"] = json!("first line\n\nnext line");
-    assert_eq!(visits.results(&detail, "line").len(), 1);
+    assert_eq!(visits.results(&detail, "line").len(), 2);
+}
+
+#[test]
+fn visible_hits_advance_across_paragraphs_but_never_match_across_them() {
+    let mut detail = plain_hits();
+    detail["turnItems"][2]["text"] = json!(
+        "_Alpha_ 확인\n확인 **Alpha**\n\nAlpha [확인](https://a.invalid/secret)\n\n마지막 ~~Alpha~~ 확인"
+    );
+    let visit = visit();
+    let found = visit.results(&detail, "alpha");
+    assert_eq!(found.len(), 4);
+    for n in 0..4 {
+        assert_eq!(found.target(n), Some(("c", n)));
+    }
+    assert_eq!(found.target(4), None);
+    assert_eq!(visit.results(&detail, "alpha 확인").len(), 3);
+    assert_eq!(visit.results(&detail, "확인 확인").len(), 1);
+    for invalid in [
+        "secret",
+        "alpha alpha",
+        "alpha\nalpha",
+        "확인 마지막",
+        "확인\n마지막",
+        "~~Alpha~~",
+        "_Alpha_",
+    ] {
+        assert!(visit.results(&detail, invalid).is_empty(), "{invalid}")
+    }
 }

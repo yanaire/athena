@@ -141,7 +141,11 @@ pub(super) fn bubble(
                     .clicked()
                 && active;
             let copy = copy.is_some_and(|(rect, id)| copy::clicked(ui, rect, id, active));
-            caption(ui, crate::locale::tr("You", "나"));
+            if !active
+                || !owner.is_some_and(|id| super::assistant_message::clock::prompt(ui, item, id))
+            {
+                caption(ui, crate::locale::tr("You", "나"));
+            }
             if (copy || edit) && copy_id.is_some() && !copy::single_action(ui) {
                 return false;
             }

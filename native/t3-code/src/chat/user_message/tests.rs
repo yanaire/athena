@@ -33,6 +33,7 @@ struct Row {
     lines: usize,
     displayed: String,
     toggle: Option<Rect>,
+    footer: Vec<(String, Rect)>,
     edit: Option<Rect>,
     clicked: bool,
     copy: Option<Rect>,
@@ -133,6 +134,17 @@ fn render(
         toggle: label(crate::locale::tr("Show full message", "전체 메시지 표시"))
             .or_else(|| label(crate::locale::tr("Show less", "간략히 보기")))
             .map(|t| t.galley.rect.translate(t.pos.to_vec2())),
+        footer: out
+            .shapes
+            .iter()
+            .filter_map(|p| match &p.shape {
+                Shape::Text(t) if t.pos.y >= bubble.bottom() => Some((
+                    t.galley.text().to_owned(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect(),
         edit,
         clicked,
         copy: copy::target(item, generation)
@@ -393,3 +405,5 @@ fn copy_respects_selection_and_competing_input() {
 }
 
 mod fold;
+
+mod time;

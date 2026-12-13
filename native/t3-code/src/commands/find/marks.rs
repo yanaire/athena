@@ -1,4 +1,4 @@
-//! Search positions in a single paragraph count Unicode scalars, as do egui
+//! Search positions within each paragraph count Unicode scalars, as do egui
 //! rows. Never edit the layout job, split a selectable label, or copy text
 //! into widget memory to mark a result.
 use super::{Visit, folded, term};
@@ -65,6 +65,14 @@ impl Visit {
                 continue;
             }
             let visible = crate::chat::visible_find_text(item);
+            // A mapped reply contains no literal line feeds within a
+            // paragraph. A query may not span separate selectable labels.
+            if visible.is_some()
+                && item["type"] == "assistant_message"
+                && results.query.contains('\n')
+            {
+                continue;
+            }
             let body = folded(visible.as_deref().unwrap_or_else(|| s(item, "text")));
             let mut hits = body.match_indices(&results.query);
             if hits.next().is_none() {
@@ -177,6 +185,17 @@ impl Mark<'_> {
             self.layer = Some(ui.painter().add(Shape::Noop));
         }
         self
+    }
+
+    /// Translate the single reply-wide selected index to each label's
+    /// local occurrence, even if earlier paragraphs are off screen.
+    pub(crate) fn take_paragraph(&mut self, body: &str) -> Self {
+        let local = *self;
+        if let Some(chosen) = self.chosen {
+            let count = folded(body).matches(self.query).count();
+            self.chosen = chosen.checked_sub(count);
+        }
+        local
     }
 
     pub(crate) fn paint(self, ui: &Ui, pos: Pos2, galley: &Galley) {

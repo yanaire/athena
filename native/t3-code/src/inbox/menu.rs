@@ -54,7 +54,7 @@ fn no_prompt(app: &App, key: &str) -> bool {
 
 // The raw list still contains a key consumed by another widget earlier in
 // this pass. A release paired with Enter is not an independent menu intent.
-fn single_input(ctx: &Context) -> bool {
+pub(super) fn single_input(ctx: &Context) -> bool {
     ctx.input(|i| {
         let (mut key, mut down, mut up) = (None, None, None);
         let mut space = false;

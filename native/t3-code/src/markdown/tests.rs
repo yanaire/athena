@@ -138,10 +138,7 @@ fn unsupported_or_late_markup_keeps_the_regular_renderer() {
         "    ",
         " leading",
         "trailing ",
-        "trailing\n",
-        "soft\nbreak",
         "hard  \nbreak",
-        "first\n\nsecond",
         "A &amp; B",
         r"a\*b",
         "[Note](notes.md)",
@@ -150,8 +147,6 @@ fn unsupported_or_late_markup_keeps_the_regular_renderer() {
         "# Heading",
         "> Quote",
         "- Item",
-        "*italic*",
-        "~~strike~~",
         "`code`",
         "~~~\nblock\n~~~",
         "a | b\n--|--\nc | d",
@@ -169,11 +164,69 @@ fn unsupported_or_late_markup_keeps_the_regular_renderer() {
         "![image](https://a.invalid)",
         "[**bold**](https://a.invalid) then `code`",
         "[ok](https://a.invalid) and [file](local.md)",
-        "[ok](https://a.invalid) and\n\n**second**",
         "**visible** :codex-followup[go]{prompt=\"hidden\"}",
         ":codex-file-citation[path]{path=\"a.md\"}",
         "::artifact-template{displayName=\"draft\"}",
     ] {
         assert!(reply_text(source).is_none(), "{source:?}");
+    }
+}
+
+#[test]
+fn visible_paragraphs_have_hard_boundaries_and_real_soft_breaks() {
+    for (source, shown) in [
+        ("trailing\n", "trailing"),
+        ("soft\nbreak", "soft break"),
+        ("first\n\nsecond", "first\nsecond"),
+        ("*italic*", "italic"),
+        ("~~strike~~", "strike"),
+        (
+            "[ok](https://a.invalid) and\n\n**second**",
+            "ok and\nsecond",
+        ),
+        ("FIRST _a_\r\nb", "FIRST a b"),
+        (
+            "첫 **단어**\r\n또 [봄](https://example.invalid/hidden)\r\n\r\n_마침_ ~~끝~~\r\n",
+            "첫 단어 또 봄\n마침 끝",
+        ),
+        ("A\n\n\nB\n\nC\n", "A\nB\nC"),
+    ] {
+        assert_eq!(reply_text(source).as_deref(), Some(shown), "{source:?}");
+        let ctx = Context::default();
+        let frame = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(render_reply(ui, source).is_none());
+            });
+        });
+        let labels = frame
+            .shapes
+            .into_iter()
+            .filter_map(|shape| match shape.shape {
+                Shape::Text(t) if !t.galley.text().starts_with("https://") => {
+                    Some(t.galley.text().to_owned())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(labels.join("\n"), shown, "{source:?}");
+    }
+}
+
+#[test]
+fn late_non_prose_blocks_leave_the_whole_reply_unmapped() {
+    for end in [
+        "# Heading",
+        "- item",
+        "    indented",
+        "> Quote",
+        "~~~\ncode\n~~~",
+        "[file](note.rs)",
+        "![asset](m)",
+        "a|b\n--|--\nc|d",
+        "<p>omit</p>",
+        ":codex-followup[go]{prompt=\"private\"}",
+    ] {
+        let source = format!("**right** [here](https://example.invalid)\n\n{end}");
+        assert!(reply_text(&source).is_none(), "{source:?}");
     }
 }
