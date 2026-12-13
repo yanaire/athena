@@ -104,3 +104,166 @@ async fn archived_chats_leave_global_search_but_reappear_after_restore() -> Resu
     assert_eq!(detail["messages"][0]["text"], "기록 본문 newest");
     Ok(())
 }
+
+#[tokio::test]
+async fn global_search_filters_nested_and_departed_threads_before_limiting_hits() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("project");
+    let other = root.join("other");
+    std::fs::create_dir_all(&other)?;
+    let open = |profile: &str| {
+        server::open_control(
+            Options::new(root.clone(), dir.path().join(profile)),
+            String::new(),
+            &auth::secret(),
+            0,
+            Default::default(),
+        )
+        .map(Workspace)
+    };
+    let ui = open("first")?;
+    let isolated = open("second")?;
+    assert_ne!(ui.0.database.environment, isolated.0.database.environment);
+    let project = required(&ui.initial(), "bootstrapProjectId")?.to_owned();
+    let scope = json!([project]);
+    // Historical rows only: no work is submitted to a provider, workflow or peer.
+    ui.0.database.transaction(|db, _| {
+        insert_project(db, "second", &other, None)?;
+        let fork = json!({"rootThreadId":"visible","parentThreadId":"visible",
+            "relationshipToParent":"fork"});
+        let mut child = fork.clone();
+        child["relationshipToParent"] = json!("subagent");
+        let mut side = fork.clone();
+        side["sideChat"] = json!(true);
+        let handoff = |state: &str| {
+            let mut event = json!({"state":state,"handoffId":format!("move-{state}"),
+                "environmentId":"other","label":"other"});
+            match state {
+                "departed" => event["threadId"] = json!("elsewhere"),
+                "failed" => event["lastError"] = json!("offline"),
+                _ => {}
+            }
+            json!({"handoff":event})
+        };
+        let delegate = json!({"environmentId":"other","threadId":"origin","title":"other"});
+        let step = json!({"workflowStep":true, "parentThreadId":null,
+            "relationshipToParent":null,"rootThreadId":"step"});
+        for (name, minute, extra) in [
+            ("peer", 35, json!({})),
+            (
+                "deleted",
+                30,
+                json!({"deletedAt":"2026-09-27T00:31:00.000Z"}),
+            ),
+            (
+                "archived",
+                29,
+                json!({"archivedAt":"2026-09-27T00:30:00.000Z"}),
+            ),
+            ("agent", 28, json!({"lineage":child})),
+            ("side", 27, json!({"lineage":side})),
+            ("remote", 26, json!({"delegatedFrom":delegate})),
+            ("step", 25, json!({"lineage":step})),
+            ("old", 24, handoff("departed")),
+            ("visible", 15, json!({})),
+            ("fork", 10, json!({"lineage":fork})),
+            ("pending", 9, handoff("pending")),
+            ("departing", 8, handoff("departing")),
+            ("failed", 7, handoff("failed")),
+        ] {
+            let owner = if name == "peer" {
+                "second"
+            } else {
+                project.as_str()
+            };
+            let time = format!("2026-09-27T00:{minute:02}:00.000Z");
+            let mut p = Projection::new(
+                name,
+                owner,
+                &json!({"title":format!("대화 제목 {name}"),
+                "runtimeMode":"approval-required","interactionMode":"default",
+                "modelSelection":{"instanceId":"codex","model":"offline"}}),
+            )?;
+            let thread = &mut p.0["thread"];
+            thread["updatedAt"] = json!(time);
+            thread
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            p.0["messages"] = json!([{"id":format!("m-{name}"),"threadId":name,
+                "role":"assistant","text":format!("기록 본문 {name}"),"createdAt":time,
+                "updatedAt":time,"streaming":false}]);
+            if name == "visible" {
+                p.0["runs"] = json!([{"id":"running","threadId":name,"status":"running",
+                    "requestedAt":time,"startedAt":time,"completedAt":null}]);
+            }
+            p.insert(db)?;
+        }
+        Ok(())
+    })?;
+    let before = ui.0.database.shell(false)?;
+    let changes = ui.revisions();
+    let listed = ["visible", "fork", "pending", "departing", "failed"];
+    check(&ui, scope.clone(), 1, &["visible"]).await?;
+    check(&ui, scope, 20, &listed).await?;
+    check(&ui, json!(["second"]), 20, &["peer"]).await?;
+    check(&ui, json!([]), 20, &[]).await?;
+    check(
+        &ui,
+        Value::Null,
+        20,
+        &["peer", "visible", "fork", "pending", "departing", "failed"],
+    )
+    .await?;
+    check(&isolated, Value::Null, 20, &[]).await?;
+
+    let rpc = "orchestration.searchThreads";
+    assert!(ui.call(rpc, json!({"query":"  "})).await.is_err());
+    let empty = ui.call(rpc, json!({"query":"존재하지 않는 문구"})).await?;
+    assert!(ids(&empty, "threads", "id").is_empty());
+    assert!(ids(&empty, "matches", "threadId").is_empty());
+    assert_eq!(empty["snapshotSequence"], before["snapshotSequence"]);
+
+    // Check the pre-existing DB entry point without invoking an MCP tool.
+    let unchanged = ui.0.database.search_threads(&json!({
+        "query":"기록 본문", "projectIds":[project], "limit":1
+    }))?;
+    assert_eq!(ids(&unchanged, "threads", "id"), ["agent"]);
+
+    // Global filtering must not remove nested work from its own local history.
+    let family = ui
+        .call(
+            "orchestration.getThreadFamily",
+            json!({"threadId":"visible"}),
+        )
+        .await?;
+    let mut family_ids = ids(&family, "threads", "id");
+    family_ids.sort_unstable();
+    assert_eq!(family_ids, ["agent", "fork", "side", "visible"]);
+    let visible = family["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "visible")
+        .unwrap();
+    assert_eq!(visible["activeRunId"], "running");
+    for name in ["agent", "side", "remote", "step", "old"] {
+        let detail = ui
+            .call(
+                "orchestration.getThreadProjection",
+                json!({"threadId":name}),
+            )
+            .await?;
+        assert_eq!(detail["messages"][0]["text"], format!("기록 본문 {name}"));
+        let local = ui
+            .call(
+                "orchestration.searchThread",
+                json!({"threadId":name,"query":"기록 본문"}),
+            )
+            .await?;
+        assert_eq!(local["totalMatches"], 1);
+    }
+    assert!(!changes.has_changed()?);
+    assert_eq!(ui.0.database.shell(false)?, before);
+    Ok(())
+}

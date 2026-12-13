@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod environment;
+pub mod home;
 mod launch;
 mod thread;
 

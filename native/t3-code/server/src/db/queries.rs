@@ -60,6 +60,20 @@ fn find_in_thread(p: &Projection, input: &Value, seq: i64) -> Result<Value> {
 
 impl Database {
     pub fn search_threads(&self, input: &Value) -> Result<Value> {
+        self.search_matching_threads(input, |_| true)
+    }
+
+    // The app's global picker lists conversations, not nested work or moved copies.
+    // Keep MCP's separate search contract and single-thread history unchanged.
+    pub fn search_listed_threads(&self, input: &Value) -> Result<Value> {
+        self.search_matching_threads(input, |thread| {
+            crate::awareness::listed(thread)
+                && !thread["delegatedFrom"].is_object()
+                && thread["handoff"]["state"] != "departed"
+        })
+    }
+
+    fn search_matching_threads(&self, input: &Value, include: fn(&Value) -> bool) -> Result<Value> {
         let regex = matcher(input)?;
         let limit = input["limit"].as_u64().unwrap_or(50).min(200) as usize;
         self.read(|db|{
@@ -71,7 +85,7 @@ impl Database {
             let mut matches=Vec::new();
             while let Some(row)=rows.next()?{
                 let summary:Value=serde_json::from_str(&row.get::<_,String>(0)?)?;
-                if !eligible(input,&summary){continue;}
+                if !eligible(input,&summary) || !include(&summary) { continue; }
                 let title=required(&summary,"title")?;
                 let title_match=regex.is_match(title);
                 let mut hit=false;

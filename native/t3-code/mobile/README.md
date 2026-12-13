@@ -31,6 +31,29 @@ T3 Code v0.1.15 (`4a68c84103da3859d8b363a009216590b1b795ed`)의
    초안을 전송하지 않으며, 이미 성공한 제출 결과만 `submitted`로 넘긴다.
    초안을 다른 환경으로 바꾸면 그 환경의 새 방문 표를 발급한다.
 
+## Home 목록 읽기
+
+`home::project`는 권한·삭제·태그 필터를 이미 적용한 셸 스냅샷을 환경별로
+하나씩 받는다. 원본 시간은 유효한 Unix 밀리초로 정규화한다. 캐시·동기화 중·실시간
+출처를 각 행에 남기며, 비활성 환경과 빈 셸은 건너뛴다. 같은 대화 ID라도 환경이
+다르면 다른 행이다. 한 환경의 중복 스냅샷, 잘못된 환경에 속한 행, 필터 내 중복
+키는 결과를 섞지 않고 오류로 돌려준다.
+
+- 환경과 (환경, 프로젝트) 범위를 먼저 적용한다. 보관함·하위 작업·보조 대화·
+  워크플로 단계는 제외하고, 이동한 대화는 목적지도 목록에 남을 때만 출발지를
+  숨긴다. 다른 환경에서 위임한 작업은 부모도 보이는 경우에만 하위 작업으로 넘긴다.
+- 승인·입력·게스트 요청은 연결·실행 배지보다 우선한다. 완료만으로 정리함으로
+  옮기지 않는다. 사용자가 보지 않은 완료 표시는 Ready 상태에서만 보인다.
+- `Filter.working_expanded`는 미사용이면 `None`, 사용하면 접힘·펼침을 담는다.
+  정리한 대화는 처음 10개와 추가로 선택된 행까지만 표시하며,
+  `hidden_settled`는 현재 메모리 안의 나머지 행 수다. 서버상의 전체 개수가 아니다.
+- 호스트가 같은 순위의 ID를 비교하는 함수를 넘긴다. 정리함은 서버 경계와 맞추기
+  위해 항상 UTF-16 코드 단위 순으로 비교한다. 대화로 이동할 때는 반환된
+  `row.thread.key`를 쓴다.
+
+이 단계에서는 이미 준비된 행의 한 시점만 다룬다. 원격 더보기, 검색 순위, 폴더,
+로컬 미전송 카드, 드래그, 종료 직후의 일시적 위치 유지, 상태 갱신 타이머는 제외한다.
+
 ## 비교한 원본
 
 - `apps/mobile/src/App.tsx`, `Stack.tsx`, `state/shell.ts`,
@@ -38,6 +61,9 @@ T3 Code v0.1.15 (`4a68c84103da3859d8b363a009216590b1b795ed`)의
 - `apps/mobile/src/features/connection/environmentSections.ts`: 직접 연결과 Connect 구분.
 - `apps/mobile/src/features/threads/{thread-route-state.ts,thread-route-hydration.ts,ThreadRouteScreen.tsx}`:
   주 대화 화면의 복원, 연결 대기, 누락·삭제 및 초안 상태.
+- `apps/mobile/src/features/{home/HomeScreen.tsx,threads/threadListV2.ts,threads/thread-list-v2-items.tsx}`,
+  `packages/client-runtime/src/state/{threadList,threadInbox,threadStatus,threadSort,threadSettled}.ts`:
+  기본 Home 목록 및 행 상태.
 - `packages/client-runtime/src/delayedStatus.ts`: 표시 지연과 최소 표시 시간.
 
 딥링크 문자열 파싱, 화면 스택 전체·별도 검사기 화면, 영구 저장소, 알림,

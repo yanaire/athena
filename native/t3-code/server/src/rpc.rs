@@ -741,7 +741,7 @@ impl Host {
             | "orchestration.searchThreadStream"
             | "orchestration.getNativeChildWork"
             | "orchestration.subscribeCommandOutput" => db.query_thread(method, input),
-            "orchestration.searchThreads" => db.search_threads(input),
+            "orchestration.searchThreads" => db.search_listed_threads(input),
             "orchestration.forceStopThread" => {
                 let stop = if input["runId"].is_string() {
                     "run.interrupt"
