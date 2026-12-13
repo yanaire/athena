@@ -207,6 +207,9 @@ export async function testQueueDetail({
   await hidden();
   config.environment.environmentId = env;
   await streams.config();
+  await page.getByRole("heading", { name:"Fixture", exact:true }).waitFor();
+  assert.equal(await read(0).count(), 0);
+  await page.locator('.nav-row[title="Fixture"]').click();
   await read(0).waitFor();
   const b = await request(0);
   await page.locator('.nav-row[title="Other conversation"]').click();

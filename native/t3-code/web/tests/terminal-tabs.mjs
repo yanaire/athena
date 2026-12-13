@@ -34,8 +34,17 @@ export async function testTerminalTabs({ page, origin, shells, streams, config, 
     assert.equal(shells.attaches.length, count + 1);
   };
   const switchEnv = async id => {
+    const count = shells.attaches.length;
+    const start = requests.length;
     config.environment.environmentId = id;
     await streams.config();
+    await page.getByRole("heading", { name:"Fixture", exact:true }).waitFor();
+    assert.equal(await select.count(), 0);
+    await page.locator('.nav-row[title="Fixture"]').click();
+    await streams.config();
+    assert.equal(shells.attaches.length, count, "no automatic attach across environments");
+    assert.ok(!requests.slice(start).some(r => r.tag === "subscribeTerminalMetadata"));
+    await open();
   };
   await page.setViewportSize({ width: 1200, height: 850 });
   shells.metadata = snapshot();

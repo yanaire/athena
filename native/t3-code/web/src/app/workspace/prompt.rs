@@ -3,7 +3,33 @@ use crate::managed_ui::Policy;
 use crate::prompt_history::Direction;
 use crate::suggestion::Decision;
 use chat::{Action, Chat, Hint, Props};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use web_sys::{File, FileList};
+
+/// Overlay only failed sessionStorage writes inside one mounted Home.
+/// Replacing the authenticated view, permissions or environment drops it.
+/// No stale draft may take precedence over a newer edit or deliberate clear.
+#[derive(Clone, Default)]
+pub(super) struct Recovery(Rc<RefCell<HashMap<String, Value>>>);
+impl PartialEq for Recovery {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Recovery {
+    pub fn pending(&self, key: &str) -> bool {
+        self.0.borrow().contains_key(key)
+    }
+    fn get(&self, key: &str) -> Option<Value> {
+        self.0.borrow().get(key).cloned()
+    }
+    fn remember(&self, key: &str, data: Value) {
+        self.0.borrow_mut().insert(key.to_owned(), data);
+    }
+    fn saved(&self, key: &str) {
+        self.0.borrow_mut().remove(key);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Resume {
@@ -22,6 +48,7 @@ pub(super) struct Controls<'a> {
 }
 
 pub(super) struct Draft {
+    recovery: Recovery,
     pub(super) text: String,
     pub files: Vec<Value>,
     pub uploading: bool,
@@ -174,12 +201,17 @@ impl Draft {
             })
             .or_else(|| candidates.first())
             .unwrap_or(&Value::Null);
-        let stored = window()
-            .session_storage()
-            .ok()
-            .flatten()
-            .and_then(|v| v.get_item(key).ok().flatten())
-            .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+        let stored = p
+            .recovery
+            .get(key)
+            .or_else(|| {
+                window()
+                    .session_storage()
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.get_item(key).ok().flatten())
+                    .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+            })
             .unwrap_or_default();
         let mut selection = if stored["selection"]["model"].is_string() {
             stored["selection"].clone()
@@ -193,6 +225,7 @@ impl Draft {
             .as_str()
             .unwrap_or("approval-required");
         Self {
+            recovery: p.recovery.clone(),
             text: s(&stored, "text").into(),
             files: rows(&stored, "files").to_vec(),
             uploading: false,
@@ -205,18 +238,36 @@ impl Draft {
             delivery: "queue_after_active".into(),
         }
     }
-    pub fn store(&self, key: &str) {
-        let _ = self.persist(key, &self.text, &self.files);
-    }
-    pub fn persist(&self, key: &str, text: &str, files: &[Value]) -> Result<(), JsValue> {
-        let store = window().session_storage()?.ok_or(JsValue::NULL)?;
+    fn snapshot(&self, text: &str, files: &[Value]) -> Value {
         if files.is_empty() && text.is_empty() {
-            store.remove_item(key)
+            Value::Null
         } else {
-            let data =
-                json!({"text":text,"files":files,"selection":self.selection,"plan":self.plan});
-            store.set_item(key, &data.to_string())
+            json!({"text":text,"files":files,"selection":self.selection,"plan":self.plan})
         }
+    }
+
+    fn save(&self, key: &str, data: &Value) -> Result<(), JsValue> {
+        let store = window().session_storage()?.ok_or(JsValue::NULL)?;
+        if data.is_null() {
+            store.remove_item(key)?;
+        } else {
+            store.set_item(key, &data.to_string())?;
+        }
+        self.recovery.saved(key);
+        Ok(())
+    }
+
+    pub fn store(&self, key: &str) {
+        let data = self.snapshot(&self.text, &self.files);
+        if self.save(key, &data).is_err() {
+            self.recovery.remember(key, data);
+        }
+    }
+
+    // Taking a stash requires a durable write. Keep its original copy on
+    // failure; the proposed text is not an applied edit at that point.
+    pub fn persist(&self, key: &str, text: &str, files: &[Value]) -> Result<(), JsValue> {
+        self.save(key, &self.snapshot(text, files))
     }
     pub fn edit(&mut self, edit: Edit, p: &Props) -> Option<Value> {
         let mut change = None;

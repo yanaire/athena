@@ -120,6 +120,11 @@ export async function testStash({ page, composer, key, grants, events, next, con
   const switchEnv = async (id) => {
     config.environment.environmentId = id;
     await streams.config();
+    await page.getByRole("heading", { name:"Fixture", exact:true }).waitFor();
+    // Stash belongs to the environment, draft belongs to the thread.
+    if (id === "env-b") assert.equal(await badge.count(), 0);
+    assert.equal(await page.locator(".nav-row.selected").count(), 0);
+    await page.locator('.nav-row[title="Fixture"]').click();
     await composer.waitFor();
   };
   const startCheck = () => Promise.all([next("checking-file"), modS()]);

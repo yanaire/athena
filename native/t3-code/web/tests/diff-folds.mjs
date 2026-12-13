@@ -48,7 +48,10 @@ export async function testDiffFolds({ page, origin, streams, config, next, reque
   shells.session = "fold-session";
   permissions.splice(0, permissions.length, "orchestration:read", "filesystem:read");
   await page.setViewportSize({width:1200, height:850});
-  await page.goto(origin + "/thread/thread");
+  // This test switches environments. Do not reload an earlier visit's
+  // unscoped /thread/thread URL and accidentally request a different thread.
+  await page.goto(origin + "/threads/fold-env/thread");
+  await page.locator('.nav-row.selected[title="Fixture"]').waitFor();
   const working = fixture(root, "working");
   const open = () => page.getByRole("button", {name:"변경", exact:true}).click();
   (await request(await list(open), edited())).ok(working);

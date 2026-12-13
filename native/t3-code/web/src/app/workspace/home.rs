@@ -2,8 +2,12 @@ use super::*;
 mod activity;
 mod search;
 use crate::awareness::Phase;
+use crate::project_scope::{
+    active, archived, environment, matches_snapshot, navigation_marker, route,
+    select as choose_project,
+};
 use crate::shortcut::SendShortcut;
-use crate::sidebar_search::{Results, normal};
+use crate::sidebar_search::{Results, normal, retained_thread};
 use crate::{
     model_favorites::{self, Completion, Edits},
     model_picker::Catalog,
@@ -39,6 +43,12 @@ pub(super) enum Panel {
     Changes,
     Terminal,
 }
+#[derive(Clone, Properties, PartialEq)]
+pub(super) struct HomeProps {
+    pub session: Session,
+    pub config: Value,
+    pub switched: bool,
+}
 pub(super) struct Home {
     filter: String,
     waiters: HashMap<String, Phase>,
@@ -63,17 +73,17 @@ pub(super) struct Home {
     settings: bool,
     send_shortcut: SendShortcut,
     suggestions: chat::Dismissals,
+    recovery: prompt::Recovery,
     favorites: Edits,
     panel: Panel,
     undo: Option<String>,
     timer: Option<Timeout>,
-    _streams: Vec<Subscription>,
+    _stream: Option<Subscription>,
     _navigation: EventListener,
     _keys: EventListener,
 }
 pub(super) enum Msg {
     Shell(Reply),
-    Config(Reply),
     Star(String, String, String),
     Starred(u64, Reply),
     Pick(String, String),
@@ -106,18 +116,21 @@ pub(super) enum Msg {
     Error(String),
     Clear,
 }
-fn direct_thread() -> String {
-    let path = window().location().pathname().unwrap_or_default();
-    let Some(raw) = path.strip_prefix("/thread/").or_else(|| {
-        path.strip_prefix("/threads/")?
-            .split_once('/')
-            .map(|(_, id)| id)
-    }) else {
-        return String::new();
-    };
-    percent_encoding::percent_decode_str(raw)
-        .decode_utf8_lossy()
-        .into_owned()
+fn direct_thread(config: &Value) -> Option<String> {
+    let win = window();
+    let path = win.location().pathname().ok()?;
+    let env = environment(config);
+    let history = win.history().ok()?;
+    let state = history.state().ok()?;
+    let selected = route(&path, env, state.as_string().as_deref());
+    if selected.is_none() {
+        replace("/");
+    } else if path.starts_with("/thread/") && state.is_null() {
+        // Bind a directly entered, unscoped URL before a later Back action.
+        let _ =
+            history.replace_state_with_url(&JsValue::from_str(&navigation_marker(env)), "", None);
+    }
+    selected
 }
 fn phone() -> bool {
     window()
@@ -155,9 +168,13 @@ impl Home {
             )
         };
         if push && window().location().pathname().as_deref() != Ok(&path) {
-            let _ = window()
-                .history()
-                .and_then(|h| h.push_state_with_url(&JsValue::NULL, "", Some(&path)));
+            let _ = window().history().and_then(|h| {
+                h.push_state_with_url(
+                    &JsValue::from_str(&navigation_marker(environment(&self.config))),
+                    "",
+                    Some(&path),
+                )
+            });
         }
         self.title();
     }
@@ -171,30 +188,61 @@ impl Home {
     }
     fn pick_initial(&mut self) {
         let current = self.selected();
-        if current.is_object() {
-            self.project = s(current, "projectId").to_string();
+        let current_project = s(current, "projectId");
+        if current.is_object() && self.can_open(current_project, &self.thread) {
+            self.project = current_project.to_owned();
             self.title();
             return;
         }
-        if self.project.is_empty() {
-            self.project = rows(&self.shell, "projects")
-                .first()
-                .map(|v| s(v, "id").to_owned())
-                .unwrap_or_default();
+        let next = choose_project(&self.shell, &self.project).unwrap_or_default();
+        if current.is_object() || (!self.project.is_empty() && next != self.project) {
+            // Never transfer an unsent draft or implicitly reopen a panel
+            // in a fallback project when its predecessor is archived.
+            if !self.thread.is_empty() {
+                replace("/");
+            }
+            self.fresh = true;
+            self.panel = Panel::Closed;
+            self.menu = false;
         }
+        self.project = next.to_owned();
         if !self.fresh
-            && let Some(item) = rows(&self.shell, "threads")
-                .iter()
-                .find(|v| v["projectId"] == self.project)
+            && !self.project.is_empty()
+            && let Some(item) = rows(&self.shell, "threads").iter().find(|v| {
+                v["projectId"] == self.project
+                    && v["archivedAt"].is_null()
+                    && v["deletedAt"].is_null()
+            })
         {
             let thread = s(item, "id").to_owned();
             self.navigate(self.project.clone(), thread, false);
         } else {
             self.thread.clear();
+            self.title();
         }
     }
+    fn can_start(&self, project: &str) -> bool {
+        active(record(&self.shell, "projects", project))
+    }
+    fn can_open(&self, project: &str, thread: &str) -> bool {
+        if self.can_start(project) {
+            return true;
+        }
+        if thread.is_empty() || !archived(record(&self.shell, "projects", project)) {
+            return false;
+        }
+        // Archiving the parent alone doesn't close a live thread. Only the
+        // current shell can confirm it; never infer it from search or a URL.
+        let current = record(&self.shell, "threads", thread);
+        if !current.is_null() {
+            return current["projectId"] == project && retained_thread(current);
+        }
+        // Positively identified archived threads retain the archive reader.
+        let row = record(&self.archived, "threads", thread);
+        row["projectId"] == project && row["archivedAt"].is_string() && row["deletedAt"].is_null()
+    }
     fn archives(&self, ctx: &Context<Self>) {
-        let api = ctx.props().bus.clone();
+        let api = ctx.props().session.bus.clone();
         ctx.link().send_future(async move {
             Msg::Archived(
                 api.request("orchestration.getArchivedShellSnapshot", json!({}))
@@ -219,7 +267,7 @@ impl Home {
             .then_some(catalog)
     }
     fn save_star(ctx: &Context<Self>, (id, patch): model_favorites::Write) {
-        let bus = ctx.props().bus.clone();
+        let bus = ctx.props().session.bus.clone();
         ctx.link().send_future(async move {
             Msg::Starred(id, bus.request("server.updateSettings", patch).await)
         });
@@ -228,7 +276,7 @@ impl Home {
         if key.is_empty() {
             return;
         }
-        let bus = ctx.props().bus.clone();
+        let bus = ctx.props().session.bus.clone();
         let event = s(&input, "type").to_string();
         ctx.link().send_future(async move {
             let reply = bus.command(&key, input).await;
@@ -264,7 +312,7 @@ impl Home {
     }
     fn visit(&mut self, ctx: &Context<Self>) {
         let t = self.selected();
-        if !ctx.props().operate()
+        if !ctx.props().session.operate()
             || self.settings
             || self.thread.is_empty()
             || !t.is_object()
@@ -378,7 +426,7 @@ impl Home {
                     </button>
                 }
             </div>
-            if ctx.props().operate(){
+            if ctx.props().session.operate() && self.can_start(&current){
                 <button class="subtle new" type="button" aria-label="+ 새 대화" title="현재 프로젝트에 새 대화"
                     onclick={link.callback(move|_|Msg::New(current.clone()))}>
                     <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -395,6 +443,15 @@ impl Home {
         } else {
             &self.shell
         };
+        let mut folders: Vec<_> = rows(&self.shell, "projects")
+            .iter()
+            .filter(|project| active(project) || archived(project))
+            .collect();
+        if !self.archive {
+            // Like upstream's all-project folders, append archived parents
+            // after the live ones without changing order within each set.
+            folders.sort_by_key(|project| archived(project));
+        }
         let tags = rows(&self.shell, "threads")
             .iter()
             .flat_map(|v| rows(v, "tags"))
@@ -426,10 +483,11 @@ impl Home {
                 {self.result_list(ctx)}
             } else {
                 <div class="project-list">
-                    {for rows(&self.shell,"projects").iter().map(|project|{
+                    {for folders.into_iter().map(|project|{
                         let key=s(project,"id").to_owned();
-                        let mut items=rows(data,"threads").iter().filter(|v|v["projectId"]==key&&self.visible(v)).collect::<Vec<_>>();
-                        if items.is_empty()&&(self.archive||!self.filter.is_empty()){return Html::default();}
+                        let retained=!self.archive && archived(project);
+                        let mut items=rows(data,"threads").iter().filter(|v|v["projectId"]==key&&self.visible(v)&&(!retained||retained_thread(v))).collect::<Vec<_>>();
+                        if items.is_empty()&&(retained||self.archive||!self.filter.is_empty()){return Html::default();}
                         items.sort_by_key(|v|(v["pinnedAt"].is_null(),awareness::snoozed(v,now()),!request(v,self.phase(v)),awareness::settled(v)));
                         let preferred=items.first().map(|v|s(v,"id").to_owned()).unwrap_or_default();
                         let select=key.clone();let add=key.clone();
@@ -437,7 +495,7 @@ impl Home {
                         html!{<section class="project" key={key}>
                             <div class="project-name"><button class="cut" onclick={pick} title={s(project,"workspaceRoot").to_string()}>
                                 <span class="folder"></span><span class="cut">{s(project,"title")}</span></button>
-                                if ctx.props().operate(){<button class="subtle" aria-label="프로젝트에 대화 추가" onclick={link.callback(move|_|Msg::New(add.clone()))}>{"+"}</button>}
+                                if ctx.props().session.operate()&&active(project){<button class="subtle" aria-label="프로젝트에 대화 추가" onclick={link.callback(move|_|Msg::New(add.clone()))}>{"+"}</button>}
                             </div>
                             {for items.iter().map(|t|self.row(ctx,t,None))}
                         </section>}
@@ -497,24 +555,29 @@ impl Home {
 
 impl Component for Home {
     type Message = Msg;
-    type Properties = Session;
+    type Properties = HomeProps;
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
-        let api = &ctx.props().bus;
+        let api = &ctx.props().session.bus;
         let shell = api.subscribe(
             "orchestration.subscribeShell",
             json!({}),
             link.callback(Msg::Shell),
         );
-        let config = api.subscribe(
-            "subscribeServerConfig",
-            json!({}),
-            link.callback(Msg::Config),
-        );
+        let config = ctx.props().config.clone();
+        let route = direct_thread(&config);
+        // On an environment switch, even an identical project and thread ID
+        // in the freshly subscribed shell is not a request to open that thread.
+        let fresh = ctx.props().switched || route.is_none();
+        let thread = if fresh {
+            String::new()
+        } else {
+            route.unwrap_or_default()
+        };
         let back = link.callback(|_| Msg::History);
         let navigation = EventListener::new(&window(), "popstate", move |_| back.emit(()));
         let control = link.clone();
-        let can_terminal = ctx.props().permits("terminal:operate");
+        let can_terminal = ctx.props().session.permits("terminal:operate");
         let keys = EventListener::new_with_options(
             &window(),
             "keydown",
@@ -558,9 +621,9 @@ impl Component for Home {
             visited: None,
             waiters: HashMap::new(),
             shell: Value::Null,
-            config: Value::Null,
+            config,
             project: String::new(),
-            thread: direct_thread(),
+            thread,
             search: String::new(),
             search_field: NodeRef::default(),
             hits: Results::default(),
@@ -570,25 +633,24 @@ impl Component for Home {
             mobile: false,
             archive: false,
             hidden: false,
-            fresh: false,
+            fresh,
             initial: true,
             send_shortcut: keyboard::saved(),
             suggestions: Default::default(),
+            recovery: Default::default(),
             favorites: Edits::default(),
             settings: window().location().pathname().ok().as_deref() == Some("/settings"),
             panel: Panel::Closed,
             undo: None,
             timer: None,
-            _streams: [shell, config].into_iter().flatten().collect(),
+            _stream: shell,
             _navigation: navigation,
             _keys: keys,
         }
     }
-    fn changed(&mut self, ctx: &Context<Self>, old: &Session) -> bool {
-        if ctx.props().bus != old.bus || ctx.props().auth["sessionId"] != old.auth["sessionId"] {
-            self.favorites.clear();
-            self.clear_search();
-        }
+    fn changed(&mut self, ctx: &Context<Self>, _: &HomeProps) -> bool {
+        self.config = ctx.props().config.clone();
+        self.favorites.sync(&self.config);
         true
     }
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
@@ -597,6 +659,12 @@ impl Component for Home {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         match msg {
             Msg::Shell(Ok(data)) => {
+                let env = environment(&self.config);
+                if (!data["environmentId"].is_null() && data["environmentId"] != env)
+                    || !matches_snapshot(&data["snapshot"], env)
+                {
+                    return false;
+                }
                 self.shell = data["snapshot"].clone();
                 let all = rows(&self.shell, "threads");
                 let children = awareness::child_waits(all.iter());
@@ -620,7 +688,9 @@ impl Component for Home {
                     self.pick_initial();
                 } else if was_initial {
                     self.archives(ctx);
-                } else if !self.archive && !self.fresh {
+                } else if (!self.archive && !self.fresh)
+                    || (!self.project.is_empty() && !self.can_start(&self.project))
+                {
                     self.pick_initial();
                 }
                 if !self.search.trim().is_empty() {
@@ -628,22 +698,10 @@ impl Component for Home {
                     self.find(ctx);
                 }
             }
-            Msg::Config(Ok(data)) => {
-                if self.config["environment"]["environmentId"]
-                    != data["config"]["environment"]["environmentId"]
-                {
-                    self.favorites.clear();
-                    if !self.config["environment"]["environmentId"].is_null() {
-                        self.clear_search();
-                    }
-                }
-                self.config = data["config"].clone();
-                self.favorites.sync(&self.config);
-            }
             Msg::Star(env, provider, slug) => {
                 if self.config["environment"]["environmentId"] == env
                     && let Some(catalog) =
-                        Self::writable_catalog(&self.config, ctx.props(), &provider, &slug)
+                        Self::writable_catalog(&self.config, &ctx.props().session, &provider, &slug)
                     && let Some(request) =
                         self.favorites.start(&catalog.favorites, &provider, &slug)
                 {
@@ -659,7 +717,8 @@ impl Component for Home {
                     &self.config,
                     &result.unwrap_or_default(),
                     |provider, slug| {
-                        Self::writable_catalog(&self.config, ctx.props(), provider, slug).is_some()
+                        Self::writable_catalog(&self.config, &ctx.props().session, provider, slug)
+                            .is_some()
                     },
                 ) {
                     Completion::Done => return false,
@@ -672,22 +731,25 @@ impl Component for Home {
                     }
                 }
             }
-            Msg::Config(Err(msg))
-            | Msg::Shell(Err(msg))
-            | Msg::Archived(Err(msg))
-            | Msg::Error(msg) => self.error = msg,
+            Msg::Shell(Err(msg)) | Msg::Archived(Err(msg)) | Msg::Error(msg) => self.error = msg,
             Msg::History => {
-                self.thread = direct_thread();
+                self.thread = direct_thread(&self.config).unwrap_or_default();
                 self.fresh = self.thread.is_empty();
                 self.pick_initial();
                 self.mobile = false;
             }
             Msg::New(project) => {
+                if !ctx.props().session.operate() || !self.can_start(&project) {
+                    return false;
+                }
                 self.archive = false;
                 self.clear_search();
                 self.navigate(project, String::new(), true);
             }
             Msg::Pick(project, thread) => {
+                if !self.can_open(&project, &thread) {
+                    return false;
+                }
                 self.hits.select(&thread);
                 self.navigate(project, thread, true);
                 self.visited = None;
@@ -743,7 +805,7 @@ impl Component for Home {
                     return false;
                 };
                 let project = s(row, "projectId");
-                if record(&self.shell, "projects", project).is_null() {
+                if !self.can_open(project, s(row, "id")) {
                     return false;
                 }
                 self.navigate(project.to_owned(), s(row, "id").to_owned(), true);
@@ -786,9 +848,9 @@ impl Component for Home {
                     .as_str()
                     .unwrap_or_else(|| s(project, "workspaceRoot"));
                 if self.panel != Panel::Terminal
-                    || !ctx.props().permits("terminal:operate")
+                    || !ctx.props().session.permits("terminal:operate")
                     || files::terminal_scope(
-                        ctx.props(),
+                        &ctx.props().session,
                         s(&self.config["environment"], "environmentId"),
                         &self.project,
                         &self.thread,
@@ -800,6 +862,9 @@ impl Component for Home {
                 self.panel = Panel::Closed;
             }
             Msg::SelectPanel(panel) => {
+                if self.project.is_empty() {
+                    return false;
+                }
                 self.panel = if self.panel == panel {
                     Panel::Closed
                 } else {
@@ -814,6 +879,9 @@ impl Component for Home {
                 }
             }
             Msg::Archived(Ok(data)) => {
+                if !matches_snapshot(&data, environment(&self.config)) {
+                    return false;
+                }
                 self.archived = data;
                 self.pick_initial();
             }
@@ -885,7 +953,10 @@ impl Component for Home {
         true
     }
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let session = ctx.props();
+        if self.shell.is_null() {
+            return html! {<div class="loading">{if self.error.is_empty(){busy()}else{alert(&self.error)}}</div>};
+        }
+        let session = &ctx.props().session;
         let link = ctx.link();
         let t = self.selected();
         let project = record(&self.shell, "projects", &self.project);
@@ -917,8 +988,8 @@ impl Component for Home {
                         </div>
                     }
                     <div class="modes">
-                        if session.permits("filesystem:read"){ {tools(Panel::Files,"파일")} {tools(Panel::Changes,"변경")} }
-                        if session.permits("terminal:operate"){ {tools(Panel::Terminal,"터미널")} }
+                        if !project.is_null()&&session.permits("filesystem:read"){ {tools(Panel::Files,"파일")} {tools(Panel::Changes,"변경")} }
+                        if !project.is_null()&&session.permits("terminal:operate"){ {tools(Panel::Terminal,"터미널")} }
                     </div>
                 </header>
                 if status{
@@ -933,11 +1004,10 @@ impl Component for Home {
                     </div>
                 }
                 <div class="stage">
-                    if self.shell.is_null()||self.config.is_null(){<div class="loading">{busy()}</div>}
-                    else if project.is_null(){<div class="loading">{"사용할 프로젝트를 열어 주세요."}</div>}
+                    if self.project.is_empty()||project.is_null(){<div class="loading">{"사용할 프로젝트를 열어 주세요."}</div>}
                     else{
                         <chat::Chat send_shortcut={self.send_shortcut} key={json!([session.auth["sessionId"],self.config["environment"]["environmentId"],self.project,self.thread]).to_string()} session={session.clone()} project={project.clone()}
-                            summary={t.clone()} suggestions={self.suggestions.clone()}
+                            summary={t.clone()} suggestions={self.suggestions.clone()} recovery={self.recovery.clone()}
                             onstar={link.callback(|(environment,provider,model)|Msg::Star(environment,provider,model))}
                             config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
                         if open{

@@ -460,3 +460,97 @@ async fn project_pin_and_archive_times_survive_repeats_until_cleared() -> Result
     assert_eq!(shell["snapshot"]["threads"], before["threads"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn lost_mobile_launch_reply_replays_one_saved_message_and_run() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let project = root.path().join("project");
+    let profile = root.path().join("profile");
+    let path_a = project.join("worktree-a");
+    let path_b = project.join("worktree-b");
+    for dir in [&path_a, &path_b, &profile] {
+        std::fs::create_dir_all(dir)?;
+    }
+
+    // Seed one unrelated thread so opening the offline workspace never
+    // needs to query Git for a bootstrap branch. No listener or worker.
+    let fields = json!({"title":"Fixture", "modelSelection":{"instanceId":"codex","model":"fixture"},
+        "runtimeMode":"approval-required", "interactionMode":"default"});
+    {
+        let roots = Roots::new(&project, &[], &profile)?;
+        let seed = Database::open(&profile, &roots, &Value::Null, None)?;
+        let project_id = seed.initial["bootstrapProjectId"].as_str().unwrap();
+        let other = Projection::new(&id(), project_id, &fields)?;
+        seed.transaction(|db, _| other.insert(db))?;
+    }
+    // Only a database, not a host, owned the temporary lock above.
+    let ui =
+        crate::test_support::reopen_workspace(Default::default(), || open(root.path())).await?;
+    let db = &ui.0.database;
+    let thread = id();
+    let command = id();
+    let message = id();
+    let method = "orchestration.launchThread";
+    let mut request = fields;
+    request["creationSource"] = json!("mobile");
+    request["projectId"] = ui.initial()["bootstrapProjectId"].clone();
+    request["threadId"] = json!(thread);
+    request["commandId"] = json!(command);
+    request["workspaceStrategy"] = json!({"type":"existing_worktree", "worktreePath":path_a});
+    request["initialMessage"] =
+        json!({"messageId":message, "text":"표를 정리해 줘", "attachments":[]});
+
+    let initial = *ui.revisions().borrow();
+    // The server committed, but the caller never received the reply.
+    drop(ui.call(method, request.clone()).await?);
+    let saved = db.detail(&thread)?;
+    assert_eq!(saved["snapshotSequence"], initial + 1);
+    let p = &saved["projection"];
+    assert_eq!(p["thread"]["worktreePath"], json!(path_a));
+    assert_eq!(p["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(p["messages"][0]["id"], message);
+    assert_eq!(p["messages"][0]["text"], "표를 정리해 줘");
+    assert_eq!(p["runs"].as_array().unwrap().len(), 1);
+    let run = p["runs"][0]["id"].as_str().unwrap();
+    assert_eq!(p["runs"][0]["userMessageId"], message);
+    assert_eq!(p["messages"][0]["runId"], run);
+    assert!(p["runs"][0]["startedAt"].is_null());
+
+    let replay = ui.call(method, request.clone()).await?;
+    assert_eq!(replay["threadId"], thread);
+    assert_eq!(replay["sequence"], saved["snapshotSequence"]);
+    assert_eq!(replay["projection"], *p);
+
+    let mut edited = request.clone();
+    edited["initialMessage"]["text"] = json!("그래프로 보여줘");
+    let mut moved = request;
+    moved["workspaceStrategy"]["worktreePath"] = json!(path_b);
+    for changed in [edited, moved] {
+        let error = ui.call(method, changed).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Command ID was already used with different arguments"
+        );
+    }
+    assert_eq!(db.detail(&thread)?, saved);
+    db.read(|conn| {
+        let counts = conn.query_row(
+            "SELECT (SELECT count(*) FROM threads), (SELECT count(*) FROM receipts),
+                (SELECT count(*) FROM outbox), (SELECT count(*) FROM receipts WHERE id=?1),
+                (SELECT count(*) FROM outbox WHERE thread=?2 AND run=?3 AND started=0
+                    AND body->'strategy'->>'worktreePath'=?4)",
+            params![command, thread, run, path_a.to_str().unwrap()],
+            |row| {
+                Ok([
+                    row.get::<_, i64>(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ])
+            },
+        )?;
+        assert_eq!(counts, [2, 1, 1, 1, 1]); // Including the unrelated fixture.
+        Ok(())
+    })
+}

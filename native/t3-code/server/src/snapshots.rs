@@ -58,7 +58,7 @@ async fn read_with_error(
 
 pub async fn projects(State(host): State<Shared>, session: Auth, headers: HeaderMap) -> Response {
     read(host, session, headers, false, |host| {
-        let data = host.database.shell(false)?;
+        let data = host.database.app_shell(false)?;
         Ok(json!({"projects":data["projects"],"updatedAt":now()}))
     })
     .await
@@ -87,7 +87,7 @@ pub async fn mutate(
 
 pub async fn shell(State(host): State<Shared>, session: Auth, headers: HeaderMap) -> Response {
     read(host, session, headers, true, |host| {
-        host.database.shell(false)
+        host.database.app_shell(false)
     })
     .await
 }

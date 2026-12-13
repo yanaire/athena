@@ -8,6 +8,7 @@ mod home;
 mod picker;
 mod prompt;
 mod queue;
+mod scope;
 mod stash;
 mod tools;
 pub(super) fn init_theme() {
@@ -187,7 +188,7 @@ impl Component for Page {
                     bus: bus.clone(),
                     auth: self.auth.clone(),
                 };
-                return html! {<ContextProvider<Bus> context={bus.clone()}><home::Home ..session /></ContextProvider<Bus>>};
+                return html! {<ContextProvider<Bus> context={bus.clone()}><scope::Boundary ..session /></ContextProvider<Bus>>};
             }
             return html! {<div class="loading">{logo()}{busy()}
                 if self.attempts>0{<span>{"서버에 다시 연결하는 중…"}</span>}

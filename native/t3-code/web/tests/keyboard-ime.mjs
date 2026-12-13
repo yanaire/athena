@@ -9,6 +9,7 @@ import { testChatLayout } from "./chat-layout.mjs";
 import { testFavorites } from "./model-favorites.mjs";
 import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
+import { testProjectScope } from "./project-scope.mjs";
 import { testQueueEdit } from "./queue-edit.mjs";
 import { testQueueDetail } from "./queue-detail.mjs";
 import { testQueueRetry } from "./queue-retry.mjs";
@@ -101,7 +102,7 @@ try {
     if (url.origin !== origin) return route.fallback();
     const entry = files.get(url.pathname);
     if (entry) return route.fulfill({ path: entry[0], contentType: entry[1] });
-    if (["/", "/guest"].includes(url.pathname) || url.pathname.startsWith("/thread/"))
+    if (["/", "/guest"].includes(url.pathname) || url.pathname.startsWith("/thread/") || url.pathname.startsWith("/threads/"))
       return route.fulfill({ path: join(web, "index.html"), contentType: "text/html" });
     if (url.pathname === "/api/auth/session" || url.pathname === "/api/guest/session")
       return route.fulfill({ json: { authenticated: true, sessionId: shells.session, permissions, sessionMethod: queue.method } });
@@ -627,3 +628,5 @@ try {
 } finally {
   await browser.close();
 }
+
+await testProjectScope({ origin, web, dist });

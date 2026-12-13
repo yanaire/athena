@@ -56,7 +56,10 @@ export async function testDiffCommits({
   shells.session = "commit-session";
   permissions.splice(0, permissions.length, "orchestration:read", "filesystem:read");
   await page.setViewportSize({ width: 1200, height: 850 });
-  await page.goto(origin + "/thread/thread");
+  // This test switches environments. Do not reload an earlier visit's
+  // unscoped /thread/thread URL and accidentally request a different thread.
+  await page.goto(origin + "/threads/commit-env/thread");
+  await page.locator('.nav-row.selected[title="Fixture"]').waitFor();
   await listing(() => page.getByRole("button", { name:"변경", exact:true }).click(), root, "general");
   await ordinary(() => repo.selectOption(api), api, "working api");
   assert.equal(await working.getAttribute("aria-pressed"), "true");
@@ -141,7 +144,14 @@ export async function testDiffCommits({
   assert.equal((await addition.innerText()).trim(), "+new thread");
   const priorList = await history(() => commits.click());
   config.environment.environmentId = "other";
-  await listing(streams.config, root, "new environment");
+  const crossing = requests.length;
+  await streams.config();
+  await page.getByRole("heading", { name:"Fixture", exact:true }).waitFor();
+  await page.locator('.nav-row[title="Other conversation"]').click();
+  await streams.config();
+  assert.equal(await select.count(), 0);
+  assert.ok(!requests.slice(crossing).some(r => /^(?:workspace\.|review\.)/.test(r.tag)));
+  await listing(() => page.getByRole("button", { name:"변경", exact:true }).click(), root, "new environment");
   priorList.ok(evidence.api.list);
   await streams.config();
   assert.equal(await select.count(), 0);

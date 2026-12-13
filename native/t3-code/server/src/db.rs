@@ -376,6 +376,20 @@ impl Database {
         Ok(settings)
     }
 
+    /// A mobile repository group picks its first equally eligible checkout.
+    /// Match ProjectStore.listShells without reordering internal or MCP pages.
+    pub(crate) fn app_shell(&self, archived: bool) -> Result<Value> {
+        fn key(project: &Value) -> (Option<&str>, Option<&str>) {
+            (project["createdAt"].as_str(), project["id"].as_str())
+        }
+        let mut snapshot = self.shell(archived)?;
+        snapshot["projects"]
+            .as_array_mut()
+            .context("Expected a shell project list")?
+            .sort_by(|a, b| key(a).cmp(&key(b)));
+        Ok(snapshot)
+    }
+
     pub fn shell(&self, archived: bool) -> Result<Value> {
         self.read(|db|{
             let rows=|sql:&str|->Result<Vec<Value>>{

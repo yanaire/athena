@@ -48,8 +48,15 @@ export async function testDiffRepositories({
     await preview(() => r.ok(folders), cwd, label);
   };
   const env = async id => {
+    const start = requests.length;
     config.environment.environmentId = id;
     await streams.config();
+    await page.getByRole("heading", { name:"Fixture", exact:true }).waitFor();
+    assert.equal(await panel.count(), 0);
+    await page.locator('.nav-row[title="Fixture"]').click();
+    await streams.config();
+    assert.ok(!requests.slice(start).some(r => /^(?:workspace\.|review\.)/.test(r.tag)));
+    await open();
   };
   const start = requests.length;
   const priorRoot = projects[0].workspaceRoot;

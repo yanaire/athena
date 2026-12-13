@@ -24,6 +24,7 @@ pub(super) struct Props {
     pub config: Value,
     pub summary: Value,
     pub suggestions: Dismissals,
+    pub recovery: prompt::Recovery,
     pub onpick: Callback<(String, String)>,
     pub onstar: Callback<(String, String, String)>,
     pub error: Callback<String>,
@@ -812,6 +813,15 @@ impl Component for Chat {
                             <answer::RequestCard key={s(item,"id").to_owned()} item={item.clone()} thread={props.thread.clone()}
                               waiting={self.waiting} action={link.callback(|v|v)}/>
                         }else{
+                            if props.recovery.pending(&self.key) {
+                                <small role="status" class="unsaved-draft">
+                                    {if self.draft.text.is_empty() && self.draft.files.is_empty(){
+                                        "저장된 초안을 지우지 못했어요. 새로고침하면 이전 글이 다시 보일 수 있어요."
+                                    }else{
+                                        "브라우저에 초안을 저장하지 못했어요. 새로고침하거나 연결·환경을 바꾸기 전에 내용을 복사하세요."
+                                    }}
+                                </small>
+                            }
                             {self.stash.view(ctx,self.waiting||self.dictating||self.draft.uploading)}
                             {self.draft.picker.view(ctx,&self.draft.selection)}
                             {self.draft.view(ctx,p,prompt::Controls{

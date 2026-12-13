@@ -23,6 +23,8 @@ mod bounded_read_tests;
 mod history_tests;
 #[cfg(all(test, debug_assertions, t3_dev_policy))]
 mod managed_tests;
+#[cfg(test)]
+mod project_order_tests;
 
 pub struct LocalServer {
     pub address: SocketAddr,

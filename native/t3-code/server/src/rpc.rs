@@ -713,7 +713,7 @@ impl Host {
             | "filesystem.browse"
             | "filesystem.getMetadata" => self.roots.request(method, input),
             "orchestration.subscribeShell" => {
-                Ok(json!({"kind":"snapshot","snapshot":db.shell(false)?}))
+                Ok(json!({"kind":"snapshot","snapshot":db.app_shell(false)?}))
             }
             "orchestration.dispatchCommand" | "orchestration.launchThread" => {
                 self.command(method, input)
@@ -723,7 +723,7 @@ impl Host {
             }
             "orchestration.stopWorkflow" => self.stop_workflow(input),
             "orchestration.getWorkflowScript" => self.workflow_script(input),
-            "orchestration.getArchivedShellSnapshot" => db.shell(true),
+            "orchestration.getArchivedShellSnapshot" => db.app_shell(true),
             "orchestration.getThreadProjection" => {
                 Ok(db.detail(required(input, "threadId")?)?["projection"].take())
             }

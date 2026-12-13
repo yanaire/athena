@@ -123,6 +123,9 @@ export async function testSidebarSearch({
   assert.equal(await field.inputValue(), "");
   console.log("OK  Search: 32 results scroll both directions, shrink/empty remove dangling targets, environment change drops late results");
 
+  assert.equal(new URL(page.url()).pathname, "/");
+  await page.locator('.nav-row[title="Fixture"]').click();
+  await page.waitForURL("**/thread/thread");
   const temporary = { id: "temporary", title: "Temporary" };
   const removed = { ...other, id: "removed", projectId: temporary.id };
   projects.push(temporary);

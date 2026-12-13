@@ -1,6 +1,7 @@
 //! Keyboard cursor and request freshness for the sidebar's thread results.
 //! A query string cannot identify a request: shell updates refresh the same
 //! text, and clearing then typing it again must not resurrect an old result.
+use crate::project_scope::{active, archived};
 use crate::{rows, s};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -10,6 +11,15 @@ pub fn normal(thread: &Value) -> bool {
     lineage["sideChat"] != true
         && lineage["workflowStep"] != true
         && lineage["relationshipToParent"] != "subagent"
+}
+
+/// An archived folder can still contain active conversations (upstream
+/// Sidebar.tsx). A search response alone must not create that exception.
+pub fn retained_thread(t: &Value) -> bool {
+    normal(t)
+        && !s(t, "id").trim().is_empty()
+        && t["archivedAt"].is_null()
+        && t["deletedAt"].is_null()
 }
 
 #[derive(Default)]
@@ -80,31 +90,46 @@ impl Results {
             .flatten()
     }
 
-    fn live_projects(shell: &Value) -> HashSet<&str> {
-        rows(shell, "projects")
+    fn allowed(shell: &Value) -> impl Fn(&Value) -> bool + '_ {
+        let projects = rows(shell, "projects");
+        let open: HashSet<_> = projects
             .iter()
-            .filter(|p| p["deletedAt"].is_null())
+            .filter(|p| active(p))
             .map(|p| s(p, "id"))
-            .filter(|id| !id.is_empty())
-            .collect()
+            .collect();
+        let closed: HashSet<_> = projects
+            .iter()
+            .filter(|p| archived(p))
+            .map(|p| s(p, "id"))
+            .collect();
+        let mut retained = HashSet::new();
+        if !closed.is_empty() {
+            for t in rows(shell, "threads") {
+                let project = s(t, "projectId");
+                if closed.contains(project) && retained_thread(t) {
+                    retained.insert((project, s(t, "id")));
+                }
+            }
+        }
+        move |row| {
+            let project = s(row, "projectId");
+            open.contains(project)
+                || (retained_thread(row) && retained.contains(&(project, s(row, "id"))))
+        }
     }
 
     // A shell update can remove an entire project while an older response
     // remains on screen. Do not expose it for a click or Enter during refetch.
     pub fn retain_scope(&mut self, shell: &Value) {
-        let projects = Self::live_projects(shell);
-        if self
-            .entries
-            .iter()
-            .any(|row| !projects.contains(s(row, "projectId")))
-        {
+        let allowed = Self::allowed(shell);
+        if self.entries.iter().any(|row| !allowed(row)) {
             self.clear();
         }
     }
 
     pub fn update(&mut self, mut reply: Value, shell: &Value) {
         self.pending = false;
-        let projects = Self::live_projects(shell);
+        let allowed = Self::allowed(shell);
         let mut seen = HashSet::new();
         let mut entries = reply
             .get_mut("threads")
@@ -116,7 +141,7 @@ impl Results {
             !id.is_empty()
                 && normal(row)
                 && row["deletedAt"].is_null()
-                && projects.contains(s(row, "projectId"))
+                && allowed(row)
                 && seen.insert(id.to_owned())
         });
         let previous = self.current();
@@ -140,6 +165,43 @@ mod tests {
     }
     fn list(ids: &[&str]) -> Value {
         json!({"threads": ids.iter().map(|id|json!({"id":id,"projectId":"a"})).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn only_current_live_rows_survive_in_an_archived_parent() {
+        let mut snapshot = json!({
+            "projects":[{"id":"open"},{"id":"old","archivedAt":"now"},{"id":"other","archivedAt":"now"},{"id":"gone","archivedAt":"now","deletedAt":"now"}],
+            "threads":[
+                {"projectId":"old","id":"live"},
+                {"projectId":"old","id":"child","lineage":{"sideChat":true}},
+                {"projectId":"old","id":"gone","deletedAt":"now"},
+                {"projectId":"old","id":"archived","archivedAt":"now"},
+                {"projectId":"gone","id":"still-there"}
+            ]
+        });
+        let reply = json!({"threads":[
+            {"projectId":"old","id":"missing"},
+            {"projectId":"other","id":"live"},
+            {"projectId":"old","id":"live","archivedAt":"now"},
+            {"projectId":"old","id":"live"},
+            {"projectId":"old","id":"child"},
+            {"projectId":"old","id":"gone"},
+            {"projectId":"old","id":"archived"},
+            {"projectId":"gone","id":"still-there"},
+            {"projectId":"open","id":"older-page"}
+        ]});
+        let mut results = Results::default();
+        results.update(reply.clone(), &snapshot);
+        assert_eq!(
+            results.entries(),
+            &[reply["threads"][3].clone(), reply["threads"][8].clone()]
+        );
+        snapshot["threads"] = json!([]);
+        results.retain_scope(&snapshot);
+        assert!(results.entries().is_empty());
+        results.update(reply, &snapshot);
+        assert_eq!(results.entries().len(), 1);
+        assert_eq!(results.current().unwrap()["id"], "older-page");
     }
 
     #[test]

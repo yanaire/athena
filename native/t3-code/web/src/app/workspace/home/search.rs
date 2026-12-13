@@ -15,7 +15,7 @@ impl Home {
     pub(super) fn find(&mut self, ctx: &Context<Self>) {
         self.timer = None;
         let ticket = self.hits.start();
-        let api = ctx.props().bus.clone();
+        let api = ctx.props().session.bus.clone();
         let query = self.search.clone();
         ctx.link().send_future(async move {
             let result = api
