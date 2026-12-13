@@ -2,6 +2,7 @@
 // The built Rust/WASM UI is real. HTTP, WS, PTY and guest event-stream responses
 // are in-memory fixtures; no host profile, terminal or model is started.
 import assert from "node:assert/strict";
+import { testDiffFolds } from "./diff-folds.mjs";
 import { testDiffCommits } from "./diff-commits.mjs";
 import { testDiffRepositories } from "./diff-repository.mjs";
 import { testChatLayout } from "./chat-layout.mjs";
@@ -579,6 +580,7 @@ try {
   assert.deepEqual(writes, ["새", "한", "한", "글", "다", "\t"]);
   console.log("OK  Terminal commits Korean text once; preedit/confirm/echo are not sent");
   await testDiffRepositories({ page, origin, streams, config, next, requests, permissions, projects, thread, shells, previews });
+  await testDiffFolds({ page, origin, streams, config, next, requests, permissions, projects, shells });
   await testDiffCommits({ page, origin, streams, config, next, requests, permissions, projects, shells, previews });
   await testTerminalTabs({ page, origin, shells, streams, config, next, requests, permissions });
 

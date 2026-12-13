@@ -2,6 +2,7 @@
 //! the preview cannot re-key the editor or change the cwd of file operations.
 use super::*;
 use crate::diff_commits::Mode;
+use crate::diff_folds::Folds;
 use crate::diff_repositories::{self as repositories, Repository};
 
 #[derive(Clone, PartialEq)]
@@ -32,6 +33,7 @@ pub(super) struct Changes {
     mode: Mode,
     whitespace: bool,
     items: Value,
+    folds: Folds,
 }
 
 pub(super) enum Msg {
@@ -44,6 +46,7 @@ pub(super) enum Msg {
     History(u64, Reply),
     ChooseCommit(String),
     Whitespace,
+    Fold(u64, Option<usize>),
 }
 
 impl Changes {
@@ -186,6 +189,43 @@ impl Changes {
         }
     }
 
+    fn diff(&self, ctx: &Context<Self>, source: &Value) -> Html {
+        let text = s(source, "diff");
+        let files = self.folds.files();
+        let serial = self.serial;
+        let link = ctx.link();
+        html! {<>
+            <div class="diff-heading">
+                <strong>{s(source,"title")}</strong>
+                if files.len() > 1 {
+                    <small>{format!("파일 {}개",files.len())}</small>
+                    <button type="button" class="subtle" onclick={link.callback(move |_| Msg::Fold(serial,None))}>
+                        {if self.folds.all_collapsed() { "모두 펼치기" } else { "모두 접기" }}
+                    </button>
+                }
+            </div>
+            if text.is_empty() { <p class="empty">{"변경된 파일이 없습니다."}</p> }
+            else if files.is_empty() { {patch(text)} }
+            else {
+                {for files.iter().enumerate().map(|(index,file)| {
+                    let collapsed = self.folds.collapsed(file);
+                    let label = if collapsed { "펼치기" } else { "접기" };
+                    html!{<section class="diff-file" key={file.path.clone()}>
+                        <button type="button" class="diff-toggle" title={file.path.clone()}
+                            aria-label={format!("{} {label}",file.path)} aria-expanded={(!collapsed).to_string()}
+                            onclick={link.callback(move |_| Msg::Fold(serial,Some(index)))}>
+                            <span aria-hidden="true">{if collapsed {"▸"} else {"▾"}}</span>
+                            <bdi class="cut" dir="ltr">{&file.path}</bdi>
+                            <span class="diff-added">{format!("+{}",file.additions)}</span>
+                            <span class="diff-removed">{format!("−{}",file.deletions)}</span>
+                        </button>
+                        if !collapsed { {patch(&text[file.range.clone()])} }
+                    </section>}
+                })}
+            }
+        </>}
+    }
+
     fn preview(&mut self, ctx: &Context<Self>) {
         let props = ctx.props();
         if self.listing || !props.session.permits("filesystem:read") || props.cwd.is_empty() {
@@ -222,6 +262,7 @@ impl Component for Changes {
             mode: Mode::Working,
             whitespace: false,
             items: Value::Null,
+            folds: Folds::default(),
         };
         view.read_choice(ctx.props());
         view.refresh(ctx);
@@ -238,6 +279,7 @@ impl Component for Changes {
         {
             return false;
         }
+        self.folds = Folds::default();
         self.read_choice(next);
         self.refresh(ctx);
         true
@@ -245,6 +287,9 @@ impl Component for Changes {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         match msg {
+            Msg::Fold(serial, index) => {
+                return serial == self.serial && !self.items.is_null() && self.folds.toggle(index);
+            }
             Msg::Refresh => self.refresh(ctx),
             Msg::Catalog(serial, _) | Msg::Preview(serial, _) | Msg::History(serial, _)
                 if serial != self.serial =>
@@ -317,7 +362,9 @@ impl Component for Changes {
                 self.working = false;
                 match response {
                     Ok(items) if self.mode.accepts(self.cwd(ctx.props()), &items) => {
-                        self.items = items
+                        let checkout = self.cwd(ctx.props()).to_owned();
+                        self.folds.load(&checkout, &items);
+                        self.items = items;
                     }
                     Ok(_) => self.mode = Mode::Failed,
                     Err(_) if self.mode.viewing_commits() => self.mode = Mode::Failed,
@@ -377,22 +424,21 @@ impl Component for Changes {
             </div>
             if self.fallback {<small role="status">{"저장소 목록을 확인하지 못해 현재 작업 폴더를 표시합니다."}</small>}
             if self.working || self.listing { {busy()} }
-            if self.items["sources"][0]["truncated"] == true {
+            if rows(&self.items,"sources").iter().any(|source|source["truncated"]==true) {
                 <small role="status">{"파일이 커서 변경 사항의 일부만 표시합니다."}</small>
             }
             <div class="scroll">
-                {for rows(&self.items,"sources").iter().map(|source|{
-                    let diff=s(source,"diff");
-                    html!{<>
-                        <strong>{s(source,"title")}</strong>
-                        if diff.is_empty(){<p class="empty">{"변경된 파일이 없습니다."}</p>}
-                        else{<pre class="diff">{for diff.lines().map(|line|{
-                            let class=if line.starts_with('+'){"addition"}else if line.starts_with('-'){"deletion"}else if line.starts_with("@@"){"hunk"}else{""};
-                            html!{<span {class}>{line}{"\n"}</span>}
-                        })}</pre>}
-                    </>}
-                })}
+                {for rows(&self.items,"sources").iter().map(|source| self.diff(ctx,source))}
             </div>
         </div>}
     }
+}
+
+// Keep the response's exact line endings, including a final partial line
+// from a truncated raw preview. Never infer HTML from a repository.
+fn patch(text: &str) -> Html {
+    html! {<pre class="diff">{for text.split_inclusive('\n').map(|line|{
+        let class=if line.starts_with('+'){"addition"}else if line.starts_with('-'){"deletion"}else if line.starts_with("@@"){"hunk"}else{""};
+        html!{<span {class}>{line}</span>}
+    })}</pre>}
 }

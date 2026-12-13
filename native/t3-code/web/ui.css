@@ -1387,6 +1387,44 @@ button.selected:hover {
   border-radius: 10px;
   padding: 8px;
 }
+.diff-heading,
+.diff-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.diff-heading > button {
+  margin-left: auto;
+}
+.diff-file {
+  margin-top: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+.diff-toggle {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 0;
+  font: 12px/1.5 ui-monospace, monospace;
+  background: var(--sub);
+}
+.diff-toggle bdi {
+  flex: 1;
+  text-align: left;
+}
+.diff-toggle span {
+  flex: none;
+}
+.diff-added {
+  color: var(--good);
+}
+.diff-removed {
+  color: var(--bad);
+}
+.diff-file .diff {
+  margin: 0;
+}
 .diff {
   padding: 5px;
   border: 0;

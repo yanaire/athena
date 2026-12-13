@@ -55,6 +55,8 @@ pub(crate) mod catalog;
 mod commands;
 mod engine;
 mod forge;
+#[cfg(test)]
+mod subject_tests;
 pub(crate) mod triggers;
 
 const RUNS: &str = "workflow-runs";

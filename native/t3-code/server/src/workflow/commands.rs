@@ -29,6 +29,16 @@ fn end_times(doc: &Value) -> Option<(&str, &str)> {
     .then_some((start, end))
 }
 
+// WorkflowStore.subjectMatch considers only issue and pull-request touches
+// beyond the declared subject. Compare the existing identities verbatim.
+fn touched_subject(doc: &Value, subject: &Value) -> bool {
+    subject.is_string()
+        && list(doc, "references").iter().any(|r| {
+            matches!(r["kind"].as_str(), Some("issue" | "pullRequest"))
+                && (&r["key"] == subject || &r["url"] == subject)
+        })
+}
+
 fn snapshot(
     db: &Connection,
     catalog: &catalog::Catalog,
@@ -106,7 +116,8 @@ fn snapshot(
                 && (input["tag"].is_null() || list(r, "tags").contains(&input["tag"]))
                 && (input["subject"].is_null()
                     || r["subject"]["key"] == input["subject"]
-                    || r["subject"]["url"] == input["subject"])
+                    || r["subject"]["url"] == input["subject"]
+                    || touched_subject(d, &input["subject"]))
         });
     } else {
         docs.retain(|d| d["run"]["status"] != "skipped");
