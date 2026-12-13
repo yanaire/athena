@@ -461,17 +461,11 @@ async fn project_pin_and_archive_times_survive_repeats_until_cleared() -> Result
     Ok(())
 }
 
-#[tokio::test]
-async fn lost_mobile_launch_reply_replays_one_saved_message_and_run() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let project = root.path().join("project");
-    let profile = root.path().join("profile");
-    let path_a = project.join("worktree-a");
-    let path_b = project.join("worktree-b");
-    for dir in [&path_a, &path_b, &profile] {
-        std::fs::create_dir_all(dir)?;
-    }
-
+async fn mobile_launch_fixture(root: &Path) -> Result<(Workspace, Value)> {
+    let project = root.join("project");
+    let profile = root.join("profile");
+    std::fs::create_dir_all(&project)?;
+    std::fs::create_dir_all(&profile)?;
     // Seed one unrelated thread so opening the offline workspace never
     // needs to query Git for a bootstrap branch. No listener or worker.
     let fields = json!({"title":"Fixture", "modelSelection":{"instanceId":"codex","model":"fixture"},
@@ -484,22 +478,38 @@ async fn lost_mobile_launch_reply_replays_one_saved_message_and_run() -> Result<
         seed.transaction(|db, _| other.insert(db))?;
     }
     // Only a database, not a host, owned the temporary lock above.
-    let ui =
-        crate::test_support::reopen_workspace(Default::default(), || open(root.path())).await?;
-    let db = &ui.0.database;
+    let ui = crate::test_support::reopen_workspace(Default::default(), || open(root)).await?;
     let thread = id();
     let command = id();
     let message = id();
-    let method = "orchestration.launchThread";
     let mut request = fields;
     request["creationSource"] = json!("mobile");
     request["projectId"] = ui.initial()["bootstrapProjectId"].clone();
     request["threadId"] = json!(thread);
     request["commandId"] = json!(command);
-    request["workspaceStrategy"] = json!({"type":"existing_worktree", "worktreePath":path_a});
+    request["workspaceStrategy"] = json!({"type":"root"});
     request["initialMessage"] =
         json!({"messageId":message, "text":"표를 정리해 줘", "attachments":[]});
 
+    Ok((ui, request))
+}
+
+#[tokio::test]
+async fn lost_mobile_launch_reply_replays_one_saved_message_and_run() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (ui, mut request) = mobile_launch_fixture(root.path()).await?;
+    let project = root.path().join("project");
+    let path_a = project.join("worktree-a");
+    let path_b = project.join("worktree-b");
+    for dir in [&path_a, &path_b] {
+        std::fs::create_dir_all(dir)?;
+    }
+    let db = &ui.0.database;
+    let thread = required(&request, "threadId")?.to_owned();
+    let command = required(&request, "commandId")?.to_owned();
+    let message = required(&request["initialMessage"], "messageId")?.to_owned();
+    let method = "orchestration.launchThread";
+    request["workspaceStrategy"] = json!({"type":"existing_worktree", "worktreePath":path_a});
     let initial = *ui.revisions().borrow();
     // The server committed, but the caller never received the reply.
     drop(ui.call(method, request.clone()).await?);
@@ -507,6 +517,7 @@ async fn lost_mobile_launch_reply_replays_one_saved_message_and_run() -> Result<
     assert_eq!(saved["snapshotSequence"], initial + 1);
     let p = &saved["projection"];
     assert_eq!(p["thread"]["worktreePath"], json!(path_a));
+    assert_eq!(p["messages"][0]["creationSource"], "mobile");
     assert_eq!(p["messages"].as_array().unwrap().len(), 1);
     assert_eq!(p["messages"][0]["id"], message);
     assert_eq!(p["messages"][0]["text"], "표를 정리해 줘");
@@ -523,9 +534,13 @@ async fn lost_mobile_launch_reply_replays_one_saved_message_and_run() -> Result<
 
     let mut edited = request.clone();
     edited["initialMessage"]["text"] = json!("그래프로 보여줘");
+    let mut source = request.clone();
+    source["creationSource"] = json!("web");
+    let mut nested = request.clone();
+    nested["initialMessage"]["creationSource"] = json!("mobile");
     let mut moved = request;
     moved["workspaceStrategy"]["worktreePath"] = json!(path_b);
-    for changed in [edited, moved] {
+    for changed in [edited, moved, source, nested] {
         let error = ui.call(method, changed).await.unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -553,4 +568,119 @@ async fn lost_mobile_launch_reply_replays_one_saved_message_and_run() -> Result<
         assert_eq!(counts, [2, 1, 1, 1, 1]); // Including the unrelated fixture.
         Ok(())
     })
+}
+
+#[tokio::test]
+async fn mobile_first_launch_keeps_origin_without_overriding_nested_metadata() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (ui, mut request) = mobile_launch_fixture(root.path()).await?;
+    let method = "orchestration.launchThread";
+    let thread = required(&request, "threadId")?.to_owned();
+    let revision = *ui.revisions().borrow();
+    let mut guest = request.clone();
+    guest["initialMessage"]["guestMessageId"] = json!(id());
+    let error = ui.call(method, guest).await.unwrap_err();
+    assert_eq!(error.to_string(), "Only the owner can send guest messages");
+    assert_eq!(*ui.revisions().borrow(), revision);
+    assert!(ui.0.database.detail(&thread).is_err());
+
+    // The original mobile client sends only the top-level origin.
+    request["title"] = request["initialMessage"]["text"].clone();
+    request["generateTitle"] = json!(true);
+    let saved = ui.call(method, request.clone()).await?;
+    let p = &saved["projection"];
+    assert_eq!(p["thread"]["id"], thread);
+    assert_eq!(p["visibleTurnItems"][0]["sourceThreadId"], thread);
+    assert_eq!(p["visibleTurnItems"][0]["item"], p["turnItems"][0]);
+    for row in [&p["thread"], &p["messages"][0], &p["turnItems"][0]] {
+        assert_eq!(row["createdBy"], "user");
+        assert_eq!(row["creationSource"], "mobile");
+    }
+    let ui = reopen(root.path(), ui).await?;
+    assert_eq!(ui.call(method, request.clone()).await?, saved);
+    assert_eq!(ui.0.database.detail(&thread)?["projection"], *p);
+    assert_eq!(*ui.revisions().borrow(), revision + 1);
+
+    let attachment =
+        json!({"id":id(),"type":"file","name":"note.txt","mimeType":"text/plain","sizeBytes":2});
+    ui.0.save_attachment(&attachment, b"ok")?;
+    let context = json!({"version":1,"records":[{"version":1,"kind":"environment","contextId":"env-1","label":"랩","environmentId":"fixture"}]});
+    for nested in [false, true] {
+        let mut next = request.clone();
+        next["commandId"] = json!(id());
+        next["threadId"] = json!(id());
+        next["initialMessage"] = json!({"messageId":id(),"text":"[랩](t3-context://v1/environment/env-1) 메모",
+            "attachments":[attachment],"context":context});
+        if nested {
+            // This is a Rust extension outside the original mobile wire shape.
+            next["initialMessage"]["creationSource"] = json!("web");
+        }
+        let result = ui.call(method, next.clone()).await?;
+        assert_eq!(ui.call(method, next).await?, result);
+        let q = &result["projection"];
+        assert_eq!(q["thread"]["creationSource"], "mobile");
+        for row in [
+            &q["messages"][0],
+            &q["turnItems"][0],
+            &q["visibleTurnItems"][0]["item"],
+        ] {
+            assert_eq!(row["creationSource"], if nested { "web" } else { "mobile" });
+            assert_eq!(row["context"], context);
+            assert_eq!(row["attachments"], json!([attachment]));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mobile_launch_still_requires_operate_permission() -> Result<()> {
+    let issued = time::OffsetDateTime::now_utc();
+    for (permission, expired, allowed) in [
+        ("orchestration:read", false, false),
+        ("orchestration:operate", true, false),
+        ("orchestration:operate", false, true),
+    ] {
+        let expires = if expired {
+            issued
+        } else {
+            issued + time::Duration::hours(1)
+        };
+        let session: auth::Session = serde_json::from_value(json!({"id":id(),"subject":"fixture",
+            "method":"browser-session-cookie","permissions":[permission],"issued":issued,
+            "expires":expires,"client":{}}))?;
+        let result = session.authorize("orchestration.launchThread");
+        assert_eq!(result.is_ok(), allowed);
+        if let Err(error) = result {
+            assert_eq!(error["requiredPermission"], "orchestration:operate");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mobile_launch_replays_the_original_receipt_without_relabeling_saved_rows() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (ui, request) = mobile_launch_fixture(root.path()).await?;
+    let method = "orchestration.launchThread";
+    let thread = required(&request, "threadId")?;
+    // Recreate the prior commit: the thread already said mobile, but only
+    // initialMessage was passed to enqueue, so its origin defaulted to web.
+    let db = &ui.0.database;
+    let legacy = db.command(method, &request, |conn, sequence| {
+        let mut old = Projection::new(thread, required(&request, "projectId")?, &request)?;
+        old.insert(conn)?;
+        old.enqueue(
+            conn,
+            &request["initialMessage"],
+            &request["workspaceStrategy"],
+        )?;
+        old.save(conn)?;
+        Ok(json!({"sequence":sequence,"threadId":thread,"resumed":false,"projection":old.0}))
+    })?;
+    assert_eq!(legacy["projection"]["thread"]["creationSource"], "mobile");
+    assert_eq!(legacy["projection"]["messages"][0]["creationSource"], "web");
+    let before = db.detail(thread)?;
+    assert_eq!(ui.call(method, request.clone()).await?, legacy);
+    assert_eq!(db.detail(thread)?, before);
+    Ok(())
 }

@@ -81,7 +81,10 @@ impl Host {
                         p
                     }
                 };
-                if let Some(message)=input.get("initialMessage").filter(|m|m.is_object()){
+                if let Some(message)=fields.get_mut("initialMessage").filter(|m|m.is_object()){
+                    if launching && !resumed && direct_mobile_launch(input) {
+                        message["creationSource"]=json!("mobile");
+                    }
                     p.enqueue(db,message,strategy)?;
                     if !resumed{crate::generation::titles::stage(db,&mut p,input,true)?;}
                     p.save(db)?;
@@ -192,6 +195,47 @@ impl Host {
     }
 }
 
+// launchThread carries the mobile client's display origin on the envelope.
+// Never infer an actor, override an explicit origin, or relabel internal commands.
+fn direct_mobile_launch(input: &Value) -> bool {
+    let only = |object: &Value, allowed: &[&str]| {
+        object
+            .as_object()
+            .is_some_and(|fields| fields.keys().all(|key| allowed.contains(&key.as_str())))
+    };
+    let msg = &input["initialMessage"];
+    input["creationSource"] == "mobile"
+        && required(input, "threadId").is_ok()
+        && input.get("reuseExistingThread").is_none_or(|v| v == false)
+        && input.get("generateTitle").is_none_or(Value::is_boolean)
+        && only(
+            input,
+            &[
+                "commandId",
+                "creationSource",
+                "threadId",
+                "reuseExistingThread",
+                "projectId",
+                "title",
+                "generateTitle",
+                "modelSelection",
+                "runtimeMode",
+                "interactionMode",
+                "workspaceStrategy",
+                "initialMessage",
+            ],
+        )
+        && only(msg, &["messageId", "text", "attachments", "context"])
+        && required(msg, "messageId").is_ok_and(|id| !id.starts_with("scheduled-task-message:"))
+        && msg["text"].is_string()
+        && msg["attachments"].is_array()
+        && msg.get("context").is_none_or(|ctx| {
+            only(ctx, &["version", "records"])
+                && ctx["version"].as_f64() == Some(1.0)
+                && ctx["records"].is_array()
+        })
+}
+
 fn metadata(p: &mut Projection, kind: &str, input: &Value) -> Result<()> {
     let in_use = p.rows("runs").iter().any(|r| r["completedAt"].is_null());
     let empty = p.rows("runs").is_empty();
@@ -293,4 +337,63 @@ fn metadata(p: &mut Projection, kind: &str, input: &Value) -> Result<()> {
         _ => bail!("Unsupported thread command {kind}"),
     }
     Ok(())
+}
+
+#[test]
+fn mobile_launch_excludes_other_sources_and_attributed_commands() {
+    let base = json!({"threadId":"thread","creationSource":"mobile",
+        "initialMessage":{"messageId":"m","text":"hi","attachments":[]}});
+    assert!(direct_mobile_launch(&base));
+    for source in [
+        "web", "desktop", "cli", "mcp", "provider", "server", "Mobile",
+    ] {
+        let mut other = base.clone();
+        other["creationSource"] = json!(source);
+        assert!(!direct_mobile_launch(&other));
+    }
+    for key in [
+        "createdBy",
+        "scheduledTaskId",
+        "senderThreadId",
+        "linkedSender",
+        "guestMessageId",
+        "workflowStep",
+        "watchEvent",
+        "notification",
+        "delegatedCompletion",
+        "idleCompaction",
+    ] {
+        let mut outer = base.clone();
+        outer[key] = json!("agent");
+        assert!(!direct_mobile_launch(&outer), "{key}");
+        let mut inner = base.clone();
+        inner["initialMessage"][key] = json!("agent");
+        assert!(!direct_mobile_launch(&inner), "{key}");
+    }
+    for patch in [
+        json!({"creationSource":"web"}),
+        json!({"creationSource":null}),
+        json!({"messageId":"scheduled-task-message:task:1:scheduled"}),
+        json!({"context":{"version":1,"records":[],"guest":{"name":"Guest"}}}),
+    ] {
+        let mut other = base.clone();
+        other["initialMessage"]
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        assert!(!direct_mobile_launch(&other));
+    }
+    for key in ["messageId", "text", "attachments"] {
+        let mut other = base.clone();
+        other["initialMessage"].as_object_mut().unwrap().remove(key);
+        assert!(!direct_mobile_launch(&other));
+    }
+    for key in ["creationSource", "threadId"] {
+        let mut other = base.clone();
+        other.as_object_mut().unwrap().remove(key);
+        assert!(!direct_mobile_launch(&other));
+    }
+    let mut reuse = base;
+    reuse["reuseExistingThread"] = json!(true);
+    assert!(!direct_mobile_launch(&reuse));
 }
