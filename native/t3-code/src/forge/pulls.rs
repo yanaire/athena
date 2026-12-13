@@ -214,17 +214,20 @@ impl App {
 
     fn draw_comment(&mut self, ui: &mut Ui, item: &Value, inline: bool) {
         let id = s(item, "id");
+        // Routing can restore a saved edit or reply. Leave the discussion readable meanwhile.
+        let ready = self.pr_account_ready();
+        let can_edit = item["canEdit"] == true;
         ui.push_id(id,|ui|{
             ui.horizontal_wrapped(|ui|{
                 ui.strong(s(&item["author"],"login"));ui.weak(date(&item["createdAt"]));
                 badge(ui,s(item,"reviewState"));
                 if item["editedAt"].is_string(){ui.weak(tr("Edited", "수정됨"));}
                 link(ui,tr("Original", "원문"),s(item,"url"));
-                if item["canEdit"]==true&&ui.small_button(tr("Edit", "수정")).clicked(){
+                if can_edit && ui.add_enabled(ready, egui::Button::new(tr("Edit", "수정")).small()).clicked() {
                     self.forge.review.edit=json!({"id":id,"body":item["body"],"kind":if inline{"review-comment"}else{"issue-comment"}});
                 }
             });
-            if self.forge.review.edit["id"]==id{
+            if ready && can_edit && self.forge.review.edit["id"] == id {
                 multiline(ui,&mut self.forge.review.edit,"body",tr("Comment", "댓글"),4);
                 ui.horizontal_wrapped(|ui|{
                     if ui.button(tr("Save changes", "수정 저장")).clicked(){
@@ -292,7 +295,9 @@ impl App {
                     );
                     self.fetch(Task::ReviewReplies, "pullRequests.threadComments", args);
                 }
-                if self.forge.review.edit["reply"] == id {
+                let ready = self.pr_account_ready();
+                let can_reply = self.forge.detail["capabilities"]["review"]["reply"] == true;
+                if ready && can_reply && self.forge.review.edit["reply"] == id {
                     multiline(
                         ui,
                         &mut self.forge.review.edit,
@@ -311,8 +316,10 @@ impl App {
                             self.forge.review.edit = Value::Null;
                         }
                     });
-                } else if self.forge.detail["capabilities"]["review"]["reply"] == true
-                    && ui.small_button(tr("Reply", "답글")).clicked()
+                } else if can_reply
+                    && ui
+                        .add_enabled(ready, egui::Button::new(tr("Reply", "답글")).small())
+                        .clicked()
                 {
                     self.forge.review.edit = json!({"reply":id});
                 }
