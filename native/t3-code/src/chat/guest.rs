@@ -4,6 +4,8 @@ use crate::settings::forms::{card, date};
 use egui::{Align2, Context};
 use zeroize::Zeroize;
 
+mod visit;
+
 #[derive(Default)]
 pub struct Guest {
     open: bool,
@@ -12,6 +14,7 @@ pub struct Guest {
     confirm: Option<&'static str>,
     error: Option<InviteError>,
     copied: bool,
+    visit: Option<visit::Visit>,
 }
 impl Guest {
     pub(crate) fn dialog_open(&self) -> bool {
@@ -72,7 +75,15 @@ fn count(share: &Value) -> usize {
 }
 
 impl Guest {
-    fn show(&mut self, ui: &mut Ui, share: &Value, enabled: bool, running: bool) -> Option<Action> {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        share: &Value,
+        enabled: bool,
+        running: bool,
+        first: u64,
+        can_send: bool,
+    ) -> Option<Action> {
         let mut action = None;
         let n = count(share);
         let expired = chrono::DateTime::parse_from_rfc3339(s(share, "expiresAt"))
@@ -105,7 +116,7 @@ impl Guest {
                             "Only the first person to use this link can join.",
                             "이 링크를 받은 사람 중 처음 한 명만 참여할 수 있습니다.",
                         ));
-                        ui.horizontal_wrapped(|ui| {
+                        visit::controls(ui, first, "copy", |ui| {
                             if button(
                                 ui,
                                 Icon::Clone,
@@ -162,7 +173,7 @@ impl Guest {
             .filter(|v| v["status"] == "pending")
         {
             let key = s(msg, "id");
-            ui.push_id(key, |ui| {
+            ui.push_id((first, key), |ui| {
                 card(ui, |ui| {
                     caption(ui, &date(&msg["submittedAt"]));
                     if !s(msg, "text").is_empty() {
@@ -184,6 +195,9 @@ impl Guest {
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .allocate_ui(vec2(154., 35.), |ui| {
+                                if !can_send {
+                                    ui.disable();
+                                }
                                 primary(
                                     ui,
                                     Icon::Send,
@@ -267,7 +281,7 @@ impl Guest {
                     ),
                 );
             }
-            ui.horizontal_wrapped(|ui| {
+            visit::controls(ui, first, next, |ui| {
                 if ui
                     .button(if next == "close" {
                         tr("Confirm stop sharing", "공유 종료 확인")
@@ -298,7 +312,7 @@ impl Guest {
                     ),
                 );
             }
-            ui.horizontal_wrapped(|ui| {
+            visit::controls(ui, first, "manage", |ui| {
                 if enabled
                     && n == 0
                     && ui
@@ -361,6 +375,7 @@ impl App {
     }
     pub(crate) fn received_invite(&mut self, data: &Value) {
         if self.guest.open {
+            self.guest.visit = None;
             self.guest.id = s(&data["share"], "id").into();
             self.guest.invite.zeroize();
             self.guest.invite = s(data, "url").into();
@@ -392,8 +407,13 @@ impl App {
     }
     pub(crate) fn guest_dialog(&mut self, ctx: &Context) {
         if !self.guest.open || self.settings.visible {
+            self.guest.visit = None;
+            self.guest.confirm = None;
             return;
         }
+        let scope = self.guest_scope();
+        let first = self.guest.observe(scope, ctx.cumulative_pass_nr());
+        let can_send = scope.is_some_and(|s| s.can_send);
         let share = &self.detail["thread"]["guestShare"];
         let running = rows(&self.detail, "runs")
             .iter()
@@ -411,17 +431,26 @@ impl App {
             .default_width(486.)
             .show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 60.).clamp(245., 486.));
-                ui.add_enabled_ui(!busy, |ui| {
+                ui.add_enabled_ui(scope.is_some(), |ui| {
                     egui::ScrollArea::vertical()
                         .max_height((ctx.content_rect().height() - 126.).max(120.))
                         .show(ui, |ui| {
-                            action = self.guest.show(ui, share, enabled, running);
+                            action = self
+                                .guest
+                                .show(ui, share, enabled, running, first, can_send);
                         });
                 });
                 if busy {
                     ui.spinner();
                 }
             });
+        if action.is_some() {
+            self.guest.visit = None;
+            let blocked = !can_send && matches!(action, Some(Action::Send(_)));
+            if blocked || scope.is_none() || self.guest_scope() != scope {
+                return;
+            }
+        }
         match action {
             Some(Action::Connect) => {
                 keep = false;
@@ -466,6 +495,15 @@ impl App {
         let share = json!({"id":"test-guest","guestName":"서연","expiresAt":(chrono::Utc::now()+chrono::Duration::hours(12)).to_rfc3339(),
             "messages":[{"text":"목록에서 마지막으로 선택한 저장소를 기억하도록 바꿔 주세요.","submittedAt":chrono::Utc::now().to_rfc3339(),
                 "id":"fixture","status":"pending","attachments":[{"name":"sample.txt","sizeBytes":1024}]}]});
+        // Like the real projection, publish the guest queue in the shell
+        // as well as the detail; the dialog requires both to agree.
+        if let Some(row) = self.shell["threads"]
+            .as_array_mut()
+            .and_then(|list| list.iter_mut().find(|v| v["id"] == self.thread))
+        {
+            row["guestShare"] = share.clone();
+            row["pendingGuestMessageCount"] = json!(1);
+        }
         self.detail["thread"]["guestShare"] = share;
     }
 }
