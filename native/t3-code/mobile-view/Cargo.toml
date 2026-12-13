@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "t3-mobile-view"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+egui = "0.33.3"
+t3-mobile-state = { path = "../mobile" }
