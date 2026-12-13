@@ -114,7 +114,13 @@ jobs:
                   raise SystemExit("Unexpected profile or smoke output")
               if digest(app) != original or digest(archive) != archive_sha:
                   raise SystemExit("Executable or package changed during verification")
+              # Bind the portable receipt to the exact tracked build inputs on both runners.
+              # Git may check out text as CRLF on Windows. Compare canonical LF bytes.
+              def input_sha(name):
+                  return hashlib.sha256(Path(name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
               report = dict(commit=os.environ["GITHUB_SHA"], target=target, version=version,
+                            manifest_sha256=input_sha("Cargo.toml"), lock_sha256=input_sha("Cargo.lock"),
                             executable_sha256=original, zip_sha256=archive_sha,
                             version_exit=info.returncode, smoke_rejection_exit=denied.returncode)
               # Poll this release process only. No foreground input, screen capture or signing.

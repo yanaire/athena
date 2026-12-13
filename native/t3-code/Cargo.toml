@@ -57,3 +57,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = "debuginfo"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.33", default-features = false, features = ["wgpu"] }
+wgpu = { version = "27.0.1", default-features = false, features = ["dx12"] }
