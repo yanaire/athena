@@ -37,7 +37,10 @@ impl App {
         let authenticated = s(&self.forge.review.identity, "viewer");
         let viewed = s(&self.forge.detail, "viewer");
         if !viewed.is_empty() && !viewed.eq_ignore_ascii_case(authenticated) {
-            self.forge.loading_error = "조회 중 계정이 바뀌었습니다. 새로고침하세요.".into();
+            self.forge.loading_error = Banner::Local(
+                "The account changed during this request. Refresh and try again.",
+                "조회 중 계정이 바뀌었습니다. 새로고침하세요.",
+            );
             self.forge.review.identity = Value::Null;
         }
     }

@@ -101,7 +101,7 @@ impl Forge {
         }
         if let Some(doc) = self.book.saved.remove(&key) {
             self.apply_snapshot(&doc);
-            self.notice = "저장된 초안을 불러왔습니다.".into();
+            self.notice = Banner::Local("Saved draft restored.", "저장된 초안을 불러왔습니다.");
         }
         self.book.active = Some(key);
     }

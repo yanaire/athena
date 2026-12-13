@@ -73,7 +73,8 @@ impl App {
             Task::Connect | Task::Bind => {
                 f.account = Value::Null;
                 f.clear_secrets();
-                self.forge.notice = "연결 설정을 저장했습니다.".into();
+                self.forge.notice =
+                    Banner::Local("Connection settings saved.", "연결 설정을 저장했습니다.");
                 self.fetch(Task::Trackers, "issueTrackers.list", json!({}));
             }
             Task::Clone | Task::CloneAction => {
@@ -108,11 +109,16 @@ impl App {
             Task::Star => f.starred = v == true,
             Task::Publish => {
                 self.forge.notice = if v["status"] == "pushed" {
-                    "원격 저장소를 만들고 푸시했습니다."
+                    Banner::Local(
+                        "Remote repository created and changes pushed.",
+                        "원격 저장소를 만들고 푸시했습니다.",
+                    )
                 } else {
-                    "원격 저장소를 추가했습니다. 푸시 상태를 확인하세요."
-                }
-                .into();
+                    Banner::Local(
+                        "Remote added. Check the push status.",
+                        "원격 저장소를 추가했습니다. 푸시 상태를 확인하세요.",
+                    )
+                };
                 f.lookup = v["repository"].clone();
                 self.git_refresh();
             }
@@ -128,7 +134,7 @@ impl App {
             Task::Wait => {
                 self.forge.waiting_for_account = false;
                 f.login = Value::Null;
-                self.forge.notice = format!("{} 계정으로 연결했습니다.", s(&v, "account"));
+                self.forge.notice = Banner::SignedIn(s(&v, "account").to_owned());
                 self.fetch(Task::Discovery, "server.discoverSourceControl", json!({}));
             }
             Task::Cancel => self.forge.waiting_for_account = false,
@@ -302,7 +308,7 @@ impl App {
                     {
                         match self.jobs.workspace.select_clone_parent(dir) {
                             Ok(path) => f.folder = path,
-                            Err(err) => self.forge.loading_error = err.to_string(),
+                            Err(err) => self.forge.loading_error = Banner::Raw(err.to_string()),
                         }
                     }
                     ui.weak(f.folder.display().to_string());

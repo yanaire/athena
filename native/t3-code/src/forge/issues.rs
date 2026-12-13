@@ -21,7 +21,10 @@ fn template(v: &Value) -> Value {
 impl App {
     pub(super) fn new_issue(&mut self) {
         let Some(first) = rows(&self.forge.result, "scopes").first().cloned() else {
-            self.forge.loading_error = "저장소나 이슈 계정을 먼저 연결하세요.".into();
+            self.forge.loading_error = Banner::Local(
+                "Connect a repository or issue tracker first.",
+                "저장소나 이슈 계정을 먼저 연결하세요.",
+            );
             return;
         };
         self.issue_scope(first);
@@ -47,9 +50,9 @@ impl App {
                 ui.set_max_width(ui.available_width().min(920.));
                 ui.label(
                     RichText::new(if creating {
-                        "새 이슈"
+                        tr("New issue", "새 이슈")
                     } else {
-                        "이슈 수정"
+                        tr("Edit issue", "이슈 수정")
                     })
                     .size(21.)
                     .strong(),
@@ -95,22 +98,22 @@ impl App {
                     if self.forge.templates["blankIssuesEnabled"] == false
                         && editor["template"].is_null()
                     {
-                        ui.colored_label(accent(), "이 저장소에서 제공하는 양식을 선택하세요.");
+                        ui.colored_label(accent(), tr("Choose a template from this repository.", "이 저장소에서 제공하는 양식을 선택하세요."));
                     }
                 }
                 ui.add_space(6.);
                 card(ui, |ui| {
-                    caption(ui, "제목");
+                    caption(ui, tr("Title", "제목"));
                     text(
                         ui,
                         &mut editor,
                         "title",
-                        "무엇을 다뤄야 하나요?",
+                        tr("What needs attention?", "무엇을 다뤄야 하나요?"),
                         f32::INFINITY,
                     );
                     ui.horizontal(|ui| {
-                        caption(ui, "설명");
-                        checkbox(ui, &mut editor, "preview", "미리보기");
+                        caption(ui, tr("Description", "설명"));
+                        checkbox(ui, &mut editor, "preview", tr("Preview", "미리보기"));
                     });
                     if editor["preview"] == true {
                         let _ = markdown::render(ui, s(&editor, "body"));
@@ -119,16 +122,16 @@ impl App {
                             ui,
                             &mut editor,
                             "body",
-                            "문제, 재현 방법, 기대 결과 등을 작성하세요.",
+                            tr("Describe the problem, steps to reproduce it, and what you expected.", "문제, 재현 방법, 기대 결과 등을 작성하세요."),
                             9,
                         );
                     }
-                    for (k, heading) in [("labels", "라벨"), ("assignees", "담당자")] {
+                    for (k, heading) in [("labels", tr("Labels", "라벨")), ("assignees", tr("Assignees", "담당자"))] {
                         if !creating && self.forge.detail["viewerPermissions"][k] == false {
                             continue;
                         }
                         caption(ui, heading);
-                        text(ui, &mut editor, k, "쉼표로 구분", f32::INFINITY);
+                        text(ui, &mut editor, k, tr("Separate with commas", "쉼표로 구분"), f32::INFINITY);
                         let mut values = csv(&editor, k);
                         ui.horizontal_wrapped(|ui| {
                             for item in rows(&self.forge.candidates, k).iter().take(20) {
@@ -153,8 +156,8 @@ impl App {
                         || self.forge.candidates["truncated"] == true
                     {
                         ui.horizontal_wrapped(|ui| {
-                            text(ui, &mut editor, "search", "담당자 이름", 180.);
-                            if ui.button("담당자 검색").clicked() {
+                            text(ui, &mut editor, "search", tr("Assignee name", "담당자 이름"), 180.);
+                            if ui.button(tr("Find assignee", "담당자 검색")).clicked() {
                                 let args = extend(
                                     fields(
                                         &self.forge.reference,
@@ -178,13 +181,13 @@ impl App {
                                     && !self.fetching(Task::Write)
                                     && !self.fetching(Task::Templates),
                                 egui::Button::new(if creating {
-                                    "이슈 등록"
+                                    tr("Create issue", "이슈 등록")
                                 } else {
-                                    "수정 저장"
+                                    tr("Save changes", "수정 저장")
                                 }),
                             )
                             .clicked();
-                        cancel = ui.button("취소").clicked();
+                        cancel = ui.button(tr("Cancel", "취소")).clicked();
                     });
                 });
             });
@@ -233,14 +236,14 @@ impl App {
         let mut change = None;
         ui.horizontal_wrapped(|ui| {
             let all = [
-                ("thumbs-up", "좋아요"),
-                ("thumbs-down", "아쉬워요"),
-                ("heart", "마음"),
-                ("laugh", "웃음"),
-                ("hooray", "축하"),
-                ("confused", "혼란"),
-                ("rocket", "로켓"),
-                ("eyes", "관심"),
+                ("thumbs-up", tr("Thumbs up", "좋아요")),
+                ("thumbs-down", tr("Thumbs down", "아쉬워요")),
+                ("heart", tr("Heart", "마음")),
+                ("laugh", tr("Laugh", "웃음")),
+                ("hooray", tr("Hooray", "축하")),
+                ("confused", tr("Confused", "혼란")),
+                ("rocket", tr("Rocket", "로켓")),
+                ("eyes", tr("Eyes", "관심")),
             ];
             for row in rows(item, "reactions") {
                 let key = s(row, "content");
@@ -261,7 +264,7 @@ impl App {
                 }
             }
             if supported {
-                ui.menu_button("반응 추가", |ui| {
+                ui.menu_button(tr("Add reaction", "반응 추가"), |ui| {
                     for (key, title) in all {
                         if ui.button(title).clicked() {
                             change = Some((key, true));
@@ -291,23 +294,31 @@ impl App {
             return;
         }
         card(ui, |ui| {
-            caption(ui, "새 댓글");
+            caption(ui, tr("New comment", "새 댓글"));
             multiline(
                 ui,
                 &mut self.forge.form,
                 "comment",
-                "내용 입력 · Markdown 지원",
+                tr(
+                    "Write a comment · Markdown supported",
+                    "내용 입력 · Markdown 지원",
+                ),
                 3,
             );
             let internal = self.forge.detail["commentAudiences"] == true;
             if internal {
-                checkbox(ui, &mut self.forge.form, "internal", "내부 메모로 작성");
+                checkbox(
+                    ui,
+                    &mut self.forge.form,
+                    "internal",
+                    tr("Add as an internal note", "내부 메모로 작성"),
+                );
             }
             let text = s(&self.forge.form, "comment").trim();
             if ui
                 .add_enabled(
                     !text.is_empty() && !self.fetching(Task::Write),
-                    egui::Button::new("댓글 등록"),
+                    egui::Button::new(tr("Comment", "댓글 등록")),
                 )
                 .clicked()
             {
@@ -337,7 +348,7 @@ impl App {
             ui.horizontal_wrapped(|ui|{
                 badge(ui,s(&item["state"],"category"));
                 link(ui,&format!("{}  {}",s(&item,"scope"),s(&item,"displayKey")),s(&item,"url"));
-                if ui.small_button("주소 복사").clicked(){ui.ctx().copy_text(s(&item,"url").into());}
+                if ui.small_button(tr("Copy link", "주소 복사")).clicked(){ui.ctx().copy_text(s(&item,"url").into());}
                 if item["viewerPermissions"]["setState"]==true{
                     ui.menu_button(s(&item["state"],"name"),|ui|{
                         for state in rows(&item,"states"){
@@ -347,7 +358,7 @@ impl App {
                         }
                     });
                 }
-                if item["viewerPermissions"]["edit"]==true&&ui.button("수정").clicked(){
+                if item["viewerPermissions"]["edit"]==true&&ui.button(tr("Edit", "수정")).clicked(){
                     self.forge.editor=Some(json!({"title":item["title"],"body":item["body"],"labels":names(&item,"labels","name"),
                         "assignees":names(&item,"assignees","login")}));
                     self.fetch(Task::Candidates,"issues.candidates",fields(&self.forge.reference,&["projectId","tracker","scope","host"]));
@@ -356,17 +367,17 @@ impl App {
             ui.label(RichText::new(s(&item,"title")).size(22.).strong());
             ui.horizontal_wrapped(|ui|{
                 ui.weak(format!("{}   ·   {}",s(&item["author"],"login"),date(&item["createdAt"])));
-                if !rows(&item,"assignees").is_empty(){ui.weak(format!("담당   {}",names(&item,"assignees","login")));}
+                if !rows(&item,"assignees").is_empty(){ui.weak(message!("Assigned to   {}","담당   {}",names(&item,"assignees","login")));}
                 for l in rows(&item,"labels"){chip(ui,s(l,"name"),accent());}
             });
             self.thread_links(ui);
             ui.add_space(8.);
             card(ui,|ui|{
-                if s(&item,"body").is_empty(){ui.weak("설명이 없습니다.");}else{let _=markdown::render(ui,s(&item,"body"));}
+                if s(&item,"body").is_empty(){ui.weak(tr("No description provided.", "설명이 없습니다."));}else{let _=markdown::render(ui,s(&item,"body"));}
                 self.reactions(ui,&item,None);
             });
             if !rows(&item,"linkedPullRequests").is_empty(){
-                caption(ui,"연결된 풀 리퀘스트");
+                caption(ui,tr("Linked pull requests", "연결된 풀 리퀘스트"));
                 for pr in rows(&item,"linkedPullRequests"){
                     ui.horizontal_wrapped(|ui|{
                         badge(ui,s(pr,"state"));
@@ -375,35 +386,35 @@ impl App {
                             self.forge.page=Page::Pulls;self.forge.result=Value::Null;self.forge.involvement="all".into();
                             self.select_entry(&json!({"projectId":item["projectId"],"number":pr["number"],"repository":pr["repository"]}));
                         }
-                        link(ui,"웹에서 보기",s(pr,"url"));
+                        link(ui,tr("View on web", "웹에서 보기"),s(pr,"url"));
                     });
                 }
             }
             if !rows(&item,"events").is_empty(){
-                ui.collapsing(format!("변경 기록  {}",rows(&item,"events").len()),|ui|{
+                egui::CollapsingHeader::new(message!("Activity  {}","변경 기록  {}",rows(&item,"events").len())).id_salt(format!("변경 기록  {}",rows(&item,"events").len())).show(ui,|ui|{
                     for event in rows(&item,"events"){
                         ui.horizontal_wrapped(|ui|{
                             ui.weak(date(&event["createdAt"]));ui.strong(s(&event["actor"],"login"));
-                            ui.label(match s(event,"kind"){"closed"=>"닫음","reopened"=>"다시 열었음","assigned"=>"담당자 지정","unassigned"=>"담당자 해제",
-                                "labeled"=>"라벨 추가","unlabeled"=>"라벨 삭제","renamed"=>"제목 변경","state-changed"=>"상태 변경",_=>"참조"});
+                            ui.label(match s(event,"kind"){"closed"=>tr("closed", "닫음"),"reopened"=>tr("reopened", "다시 열었음"),"assigned"=>tr("assigned", "담당자 지정"),"unassigned"=>tr("unassigned", "담당자 해제"),
+                                "labeled"=>tr("added a label", "라벨 추가"),"unlabeled"=>tr("removed a label", "라벨 삭제"),"renamed"=>tr("renamed", "제목 변경"),"state-changed"=>tr("changed the status", "상태 변경"),_=>tr("referenced", "참조")});
                             ui.label(s(event,"detail"));
-                            if let Some(url)=event["reference"]["url"].as_str(){link(ui,"원문 열기",url);}
+                            if let Some(url)=event["reference"]["url"].as_str(){link(ui,tr("Open original", "원문 열기"),url);}
                         });
                     }
                 });
             }
             ui.add_space(8.);
-            caption(ui,&format!("댓글  ·  {}",item["commentCount"]));
-            if item["commentsUnavailable"]==true{ui.weak("댓글을 불러오지 못했습니다.");}
-            if item["commentsCursor"].is_string()&&ui.add_enabled(!self.fetching(Task::Comments),egui::Button::new("댓글 더 보기")).clicked(){
+            caption(ui,&message!("Comments  ·  {}","댓글  ·  {}",item["commentCount"]));
+            if item["commentsUnavailable"]==true{ui.weak(tr("Could not load comments.", "댓글을 불러오지 못했습니다."));}
+            if item["commentsCursor"].is_string()&&ui.add_enabled(!self.fetching(Task::Comments),egui::Button::new(tr("Load more comments", "댓글 더 보기"))).clicked(){
                 self.fetch(Task::Comments,"issues.comments",extend(self.forge.reference.clone(),json!({"cursor":item["commentsCursor"]})));
             }
             for comment in rows(&item,"comments"){
                 ui.push_id(s(comment,"id"),|ui|card(ui,|ui|{
                     ui.horizontal_wrapped(|ui|{
                         ui.strong(s(&comment["author"],"login"));ui.weak(date(&comment["createdAt"]));
-                        if comment["internal"]==true{chip(ui,"내부",accent());}
-                        link(ui,"원문",s(comment,"url"));
+                        if comment["internal"]==true{chip(ui,tr("Internal", "내부"),accent());}
+                        link(ui,tr("Original", "원문"),s(comment,"url"));
                     });
                     let _=markdown::render(ui,s(comment,"body"));self.reactions(ui,comment,comment["id"].as_str());
                 }));

@@ -10,6 +10,9 @@ use egui::{Context, Frame, Margin, RichText, ScrollArea, Stroke, Ui, vec2};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
+use crate::locale::{message, tr};
+use banner::Banner;
+mod banner;
 mod diff;
 mod drafts;
 mod inbox;
@@ -77,8 +80,8 @@ pub struct Forge {
     pub reference: Value,
     pub detail: Value,
     linked: Value,
-    loading_error: String,
-    notice: String,
+    loading_error: Banner,
+    notice: Banner,
     source: source::Source,
     tab: usize,
     form: Value,
@@ -163,18 +166,18 @@ fn link(ui: &mut Ui, label: &str, url: &str) {
 }
 fn badge(ui: &mut Ui, status: &str) {
     let (name, color) = match status {
-        "open" | "opened" => ("열림", success()),
-        "closed" => ("닫힘", muted()),
-        "merged" => ("병합됨", accent()),
-        "draft" => ("초안", muted()),
-        "passing" | "success" => ("통과", success()),
-        "failing" | "failure" => ("실패", error_color()),
-        "pending" => ("진행 중", accent()),
-        "approved" => ("승인", success()),
-        "review-required" => ("리뷰 요청", muted()),
-        "changes-requested" => ("수정 요청", error_color()),
-        "conflicting" => ("충돌", error_color()),
-        "mergeable" => ("병합 가능", success()),
+        "open" | "opened" => (tr("Open", "열림"), success()),
+        "closed" => (tr("Closed", "닫힘"), muted()),
+        "merged" => (tr("Merged", "병합됨"), accent()),
+        "draft" => (tr("Draft", "초안"), muted()),
+        "passing" | "success" => (tr("Passing", "통과"), success()),
+        "failing" | "failure" => (tr("Failing", "실패"), error_color()),
+        "pending" => (tr("Pending", "진행 중"), accent()),
+        "approved" => (tr("Approved", "승인"), success()),
+        "review-required" => (tr("Review required", "리뷰 요청"), muted()),
+        "changes-requested" => (tr("Changes requested", "수정 요청"), error_color()),
+        "conflicting" => (tr("Conflicting", "충돌"), error_color()),
+        "mergeable" => (tr("Mergeable", "병합 가능"), success()),
         "unknown" | "" => return,
         _ => (status, muted()),
     };
@@ -200,8 +203,10 @@ impl App {
                 || self.forge.review.identity["accountId"]
                     != self.forge.reference["expectedAccountId"])
         {
-            self.forge.loading_error =
-                "PR을 변경하기 전에 계정을 확인하세요. 새로고침 후 다시 시도하세요.".into();
+            self.forge.loading_error = Banner::Local(
+                "Verify your account before changing this pull request. Refresh and try again.",
+                "PR을 변경하기 전에 계정을 확인하세요. 새로고침 후 다시 시도하세요.",
+            );
             return;
         }
         self.forge.mark_sending(method);
@@ -309,7 +314,7 @@ impl App {
                 if task == Task::ReadGuide {
                     self.forge.review.guide = Value::Null;
                 }
-                self.forge.loading_error = e;
+                self.forge.loading_error = Banner::Raw(e);
                 return;
             }
         };
@@ -347,12 +352,13 @@ impl App {
             }
             Task::Linked => self.forge.linked = value,
             Task::Link => {
-                self.forge.notice = "대화 연결을 업데이트했습니다.".into();
+                self.forge.notice =
+                    Banner::Local("Thread link updated.", "대화 연결을 업데이트했습니다.");
                 self.fetch_links();
                 self.pending_sync = true;
             }
             Task::Write => {
-                self.forge.notice = "변경 사항이 반영되었습니다.".into();
+                self.forge.notice = Banner::Local("Changes saved.", "변경 사항이 반영되었습니다.");
                 if self.forge.writing.take() == Some("pullRequests.update") {
                     self.forge.review.edit = Value::Null;
                 }
@@ -398,18 +404,28 @@ impl App {
     pub fn forge_nav(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
-            if button(ui, Icon::Issue, "이슈", self.forge.page == Page::Issues).clicked() {
+            if button(
+                ui,
+                Icon::Issue,
+                tr("Issues", "이슈"),
+                self.forge.page == Page::Issues,
+            )
+            .clicked()
+            {
                 self.open_forge(Page::Issues);
             }
             if button(ui, Icon::Pull, "PR", self.forge.page == Page::Pulls)
-                .on_hover_text("풀 리퀘스트")
+                .on_hover_text(tr("Pull requests", "풀 리퀘스트"))
                 .clicked()
             {
                 self.open_forge(Page::Pulls);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if button(ui, Icon::Clone, "", self.forge.page == Page::Source)
-                    .on_hover_text("저장소 복제 및 게시 · 계정 연결")
+                    .on_hover_text(tr(
+                        "Clone or publish a repository · Connect accounts",
+                        "저장소 복제 및 게시 · 계정 연결",
+                    ))
                     .clicked()
                 {
                     self.open_forge(Page::Source);
@@ -421,16 +437,16 @@ impl App {
         let page = self.forge.page;
         ui.horizontal_centered(|ui| {
             if button(ui, Icon::Back, "", false)
-                .on_hover_text("뒤로")
+                .on_hover_text(tr("Back", "뒤로"))
                 .clicked()
             {
                 self.forge_back();
             }
             let compact = ui.available_width() < 575.;
             let label = match page {
-                Page::Issues => "이슈",
-                Page::Pulls => "풀 리퀘스트",
-                Page::Source => "저장소 및 계정",
+                Page::Issues => tr("Issues", "이슈"),
+                Page::Pulls => tr("Pull requests", "풀 리퀘스트"),
+                Page::Source => tr("Repositories and accounts", "저장소 및 계정"),
                 _ => "",
             };
             ui.label(RichText::new(label).size(16.).strong());
@@ -450,13 +466,13 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if button(ui, Icon::Close, "", false)
-                    .on_hover_text("대화로 돌아가기")
+                    .on_hover_text(tr("Back to thread", "대화로 돌아가기"))
                     .clicked()
                 {
                     self.close_forge();
                 }
                 if button(ui, Icon::Refresh, "", false)
-                    .on_hover_text("새로고침")
+                    .on_hover_text(tr("Refresh", "새로고침"))
                     .clicked()
                 {
                     self.forge_reload();
@@ -482,13 +498,17 @@ impl App {
             .iter()
             .find(|v| v["id"] == *selected)
             .map(|v| s(v, "title"))
-            .unwrap_or("전체 프로젝트");
+            .unwrap_or(tr("All projects", "전체 프로젝트"));
         egui::ComboBox::from_id_salt("forge-project")
             .width(180.)
             .selected_text(title)
             .show_ui(ui, |ui| {
                 if self.forge.page != Page::Source {
-                    ui.selectable_value(selected, String::new(), "전체 프로젝트");
+                    ui.selectable_value(
+                        selected,
+                        String::new(),
+                        tr("All projects", "전체 프로젝트"),
+                    );
                 }
                 for project in rows(&self.shell, "projects") {
                     ui.selectable_value(selected, s(project, "id").to_owned(), s(project, "title"));
@@ -530,40 +550,60 @@ impl App {
                             self.forge.notice.clear();
                         }
                         if self.forge.loading_error.is_empty() {
-                            ui.colored_label(success(), &self.forge.notice);
+                            ui.colored_label(success(), self.forge.notice.text().as_ref());
                         } else {
-                            ui.colored_label(error_color(), &self.forge.loading_error);
+                            ui.colored_label(
+                                error_color(),
+                                self.forge.loading_error.text().as_ref(),
+                            );
                         }
                     });
                 }
                 if self.fetching(Task::Write) {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("변경 사항을 저장하는 중");
+                        ui.label(tr("Saving changes", "변경 사항을 저장하는 중"));
                     });
                 }
-                if let Some((method, params, label)) = self.forge.confirm.clone() {
+                let confirmation_was_pending = self.forge.confirm.is_some();
+                if let Some((_, _, label)) = &self.forge.confirm {
+                    // A release from a dismissed dialog cannot confirm a new one.
+                    let key = ui.make_persistent_id("forge-continue-press");
+                    let pass = ui.ctx().cumulative_pass_nr();
+                    let mut pressed = ui
+                        .data_mut(|d| d.remove_temp::<(u64, u64, Option<egui::Id>)>(key))
+                        .filter(|(epoch, last, _)| {
+                            *epoch == self.forge.epoch && pass.checked_sub(*last) == Some(1)
+                        })
+                        .and_then(|(_, _, id)| id);
+                    let (mut cancel, mut proceed) = (false, false);
                     card(ui, |ui| {
                         ui.strong(label);
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("취소").clicked() {
-                                self.forge.confirm = None;
-                            }
-                            if ui.button("계속").clicked() {
-                                self.forge.confirm = None;
-                                if method == "sourceControl.publishRepository" {
-                                    self.fetch(Task::Publish, method, params);
-                                } else if method == "issueTrackers.connect" {
-                                    self.fetch(Task::Connect, method, params);
-                                } else {
-                                    self.mutate_forge(method, params);
-                                }
-                            }
+                            cancel = ui.button(tr("Cancel", "취소")).clicked();
+                            proceed = crate::settings::confirmation::clicked(
+                                ui.button(tr("Continue", "계속")),
+                                &mut pressed,
+                            );
                         });
                     });
+                    // Keyboard and pointer activation can coincide. Cancel always wins.
+                    if cancel {
+                        self.forge.confirm = None;
+                    } else if proceed && let Some((method, params, _)) = self.forge.confirm.take() {
+                        if method == "sourceControl.publishRepository" {
+                            self.fetch(Task::Publish, method, params);
+                        } else if method == "issueTrackers.connect" {
+                            self.fetch(Task::Connect, method, params);
+                        } else {
+                            self.mutate_forge(method, params);
+                        }
+                    } else if pressed.is_some() && ui.input(|i| i.pointer.primary_down()) {
+                        ui.data_mut(|d| d.insert_temp(key, (self.forge.epoch, pass, pressed)));
+                    }
                 }
                 ui.add_enabled_ui(
-                    self.forge.confirm.is_none() && !self.fetching(Task::Write),
+                    !confirmation_was_pending && !self.fetching(Task::Write),
                     |ui| {
                         ui.set_width(ui.available_width());
                         match self.forge.page {
@@ -574,8 +614,8 @@ impl App {
                                 ui.horizontal(|ui| {
                                     if self.fetching(Task::Detail) {
                                         ui.spinner();
-                                        ui.label("불러오는 중");
-                                    } else if ui.button("다시 시도").clicked() {
+                                        ui.label(tr("Loading", "불러오는 중"));
+                                    } else if ui.button(tr("Retry", "다시 시도")).clicked() {
                                         self.forge_reload();
                                     }
                                 });
@@ -620,7 +660,7 @@ impl App {
         assert!(
             self.forge.loading_error.is_empty(),
             "{}",
-            self.forge.loading_error
+            self.forge.loading_error.text()
         );
         assert!(
             rows(&self.forge.result, "errors").is_empty(),

@@ -94,28 +94,28 @@ impl App {
             let response = ui.add(
                 egui::TextEdit::singleline(query)
                     .hint_text(if pulls {
-                        "PR 번호 또는 제목"
+                        tr("PR number or title", "PR 번호 또는 제목")
                     } else {
-                        "이슈 번호 또는 검색어"
+                        tr("Issue number or search terms", "이슈 번호 또는 검색어")
                     })
                     .desired_width((ui.available_width() - 220.).clamp(124., 360.)),
             );
             search |= response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            search |= button(ui, Icon::Search, "검색", false).clicked();
+            search |= button(ui, Icon::Search, tr("Search", "검색"), false).clicked();
             let toggle = self.forge.filters["visible"] == true;
-            if ui.selectable_label(toggle, "필터").clicked() {
+            if ui.selectable_label(toggle, tr("Filters", "필터")).clicked() {
                 self.forge.filters["visible"] = json!(!toggle);
             }
-            if !pulls && button(ui, Icon::Plus, "새 이슈", false).clicked() {
+            if !pulls && button(ui, Icon::Plus, tr("New issue", "새 이슈"), false).clicked() {
                 self.new_issue();
             }
         });
         ui.horizontal_wrapped(|ui| {
             for (key, label) in [
-                ("open", "열림"),
-                ("closed", "닫힘"),
-                ("merged", "병합됨"),
-                ("all", "전체"),
+                ("open", tr("Open", "열림")),
+                ("closed", tr("Closed", "닫힘")),
+                ("merged", tr("Merged", "병합됨")),
+                ("all", tr("All", "전체")),
             ] {
                 if key == "merged" && !pulls {
                     continue;
@@ -125,11 +125,17 @@ impl App {
                     .changed();
             }
             ui.separator();
-            let mut options = vec![("all", "모든 관계"), ("authored", "내가 작성")];
+            let mut options = vec![
+                ("all", tr("Any involvement", "모든 관계")),
+                ("authored", tr("Created by me", "내가 작성")),
+            ];
             if pulls {
-                options.push(("reviewing", "리뷰 요청받음"));
+                options.push(("reviewing", tr("Review requested", "리뷰 요청받음")));
             } else {
-                options.extend([("assigned", "내게 할당"), ("mentioned", "나를 언급")]);
+                options.extend([
+                    ("assigned", tr("Assigned to me", "내게 할당")),
+                    ("mentioned", tr("Mentioned me", "나를 언급")),
+                ]);
             }
             let choice = options
                 .iter()
@@ -151,28 +157,36 @@ impl App {
             let f = &mut self.forge.filters;
             card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    text(ui, f, "labels", "라벨 · 쉼표로 구분", 180.);
+                    text(
+                        ui,
+                        f,
+                        "labels",
+                        tr("Labels, comma-separated", "라벨 · 쉼표로 구분"),
+                        180.,
+                    );
                     if pulls {
-                        text(ui, f, "author", "작성자", 140.);
-                        checkbox(ui, f, "hideDraft", "초안 숨기기");
+                        text(ui, f, "author", tr("Author", "작성자"), 140.);
+                        checkbox(ui, f, "hideDraft", tr("Hide drafts", "초안 숨기기"));
                         f["draft"] = json!(if f["hideDraft"] == true { "hide" } else { "" });
-                        for (id, label) in
-                            [("", "모든 CI"), ("passing", "통과"), ("failing", "실패")]
-                        {
+                        for (id, label) in [
+                            ("", tr("All checks", "모든 CI")),
+                            ("passing", tr("Passing", "통과")),
+                            ("failing", tr("Failing", "실패")),
+                        ] {
                             if ui.selectable_label(s(f, "checks") == id, label).clicked() {
                                 f["checks"] = json!(id);
                             }
                         }
                     } else {
-                        text(ui, f, "assignee", "담당자", 140.);
-                        checkbox(ui, f, "created", "생성일순");
+                        text(ui, f, "assignee", tr("Assignees", "담당자"), 140.);
+                        checkbox(ui, f, "created", tr("Newest", "생성일순"));
                     }
-                    if ui.button("지우기").clicked() {
+                    if ui.button(tr("Clear", "지우기")).clicked() {
                         *f = json!({});
                         self.forge.query.clear();
                         search = true;
                     }
-                    search |= ui.button("적용").clicked();
+                    search |= ui.button(tr("Apply", "적용")).clicked();
                 });
             });
         }
@@ -192,9 +206,9 @@ impl App {
                 &format!(
                     "{}  ·  {count}",
                     if self.forge.pr() {
-                        "풀 리퀘스트"
+                        tr("Pull requests", "풀 리퀘스트")
                     } else {
-                        "이슈"
+                        tr("Issues", "이슈")
                     }
                 ),
             );
@@ -217,15 +231,15 @@ impl App {
                     ui.painter().circle_filled(r.center(),18.,pale());
                     icon(ui,r.center(),if self.forge.pr(){Icon::Pull}else{Icon::Issue},accent());
                     ui.add_space(10.);
-                    let title=if connected{"조건에 맞는 항목이 없습니다"}else{"연결된 저장소가 없습니다"};
+                    let title=if connected{tr("No matching results", "조건에 맞는 항목이 없습니다")}else{tr("No repositories connected", "연결된 저장소가 없습니다")};
                     ui.label(RichText::new(title).size(18.).strong());
                     if connected{
-                        if ui.button("전체 보기").clicked(){
+                        if ui.button(tr("Show all", "전체 보기")).clicked(){
                             self.forge.query.clear();self.forge.filters=json!({});self.forge.state="all".into();self.forge.involvement="all".into();self.fetch_list(false);
                         }
                     }else{
-                        ui.colored_label(muted(),if self.forge.pr(){"Git 원격 저장소가 있는 프로젝트를 열어 주세요."}else{"Git 원격 저장소가 있는 프로젝트를 열거나 Linear 또는 Jira 계정을 연결하세요."});
-                        if ui.button("저장소 및 계정 열기").clicked(){self.open_forge(Page::Source);}
+                        ui.colored_label(muted(),if self.forge.pr(){tr("Open a project with a Git remote.", "Git 원격 저장소가 있는 프로젝트를 열어 주세요.")}else{tr("Open a project with a Git remote or connect a Linear or Jira account.", "Git 원격 저장소가 있는 프로젝트를 열거나 Linear 또는 Jira 계정을 연결하세요.")});
+                        if ui.button(tr("Open repositories and accounts", "저장소 및 계정 열기")).clicked(){self.open_forge(Page::Source);}
                     }
                 });
             }
@@ -251,7 +265,7 @@ impl App {
                                     }else{
                                         badge(ui,s(&item["state"],"category"));
                                         ui.weak(format!("{}  {}",s(item,"scope"),s(item,"displayKey")));
-                                        if item["commentCount"]!=0{ui.weak(format!("댓글 {}",item["commentCount"]));}
+                                        if item["commentCount"]!=0{ui.weak(message!("Comments: {}","댓글 {}",item["commentCount"]));}
                                     }
                                     for v in rows(item,"labels").iter().take(3){chip(ui,s(v,"name"),accent());}
                                     if item["author"].is_object(){ui.weak(format!("@{}",s(&item["author"],"login")));}
@@ -267,7 +281,7 @@ impl App {
                 });
             }
             if self.forge.result["nextCursors"].as_object().is_some_and(|x|!x.is_empty()){
-                load_more=ui.add_enabled(!self.fetching(Task::Page),egui::Button::new("더 보기")).clicked();
+                load_more=ui.add_enabled(!self.fetching(Task::Page),egui::Button::new(tr("Load more", "더 보기"))).clicked();
             }
         });
         if load_more {
@@ -296,20 +310,20 @@ impl App {
         }
         ui.horizontal_wrapped(|ui|{
             ui.add_enabled_ui(!self.thread.is_empty()&&!self.fetching(Task::Link),|ui|{
-                if button(ui,Icon::Chat,if connected{"연결 해제"}else{"현재 대화에 연결"},connected).clicked(){
+                if button(ui,Icon::Chat,if connected{tr("Unlink", "연결 해제")}else{tr("Link to current thread", "현재 대화에 연결")},connected).clicked(){
                     data["type"]=json!(format!("thread.{kind}.{}",if connected{"unlink"}else{"link"}));
                     data["threadId"]=json!(self.thread);data["commandId"]=json!(id());
                     self.fetch(Task::Link,"orchestration.dispatchCommand",data.clone());
                 }
             });
-            if button(ui,Icon::Plus,"새 대화",false).clicked()&&!self.jobs.busy(Job::Create){
+            if button(ui,Icon::Plus,tr("New thread", "새 대화"),false).clicked()&&!self.jobs.busy(Job::Create){
                 data["type"]=json!(format!("thread.{kind}.link"));
                 let project=s(&self.forge.reference,"projectId").to_owned();
                 self.create(project);
                 if self.jobs.busy(Job::Create){self.forge.pending_link=Some(data.clone());}
             }
             for row in &links{
-                if ui.small_button(s(row,"title")).on_hover_text("연결된 대화 열기").clicked(){
+                if ui.small_button(s(row,"title")).on_hover_text(tr("Open linked thread", "연결된 대화 열기")).clicked(){
                     self.archived=row["archivedAt"].is_string();self.switch(s(row,"projectId").into(),s(row,"id").into());
                 }
             }
@@ -322,7 +336,7 @@ impl App {
                         self.fetch(Task::Link,"orchestration.dispatchCommand",fields);
                     }
                 };
-                if watching{watch(ui,"checks","감시 중지");}else{watch(ui,"checks","CI 감시");watch(ui,"merged","병합까지 감시");}
+                if watching{watch(ui,"checks",tr("Stop watching", "감시 중지"));}else{watch(ui,"checks",tr("Watch CI", "CI 감시"));watch(ui,"merged",tr("Watch until merged", "병합까지 감시"));}
             }
         });
     }
