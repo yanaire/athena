@@ -41,7 +41,7 @@ pub(super) struct Page {
     message: String,
     code: Option<Code>,
     port: String,
-    confirm: String,
+    confirm: Confirmation,
     form: bool,
     label: String,
     peer: usize,
@@ -50,6 +50,64 @@ pub(super) struct Page {
     permissions: usize,
     check: Option<Instant>,
 }
+
+// Row numbers are valid only inside one immutable access snapshot. Never
+// retain a device key, session ID, pairing code or address as a confirmation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Listener,
+    AllSessions,
+    Device(usize),
+    Session(usize),
+}
+
+#[derive(Default)]
+struct Confirmation {
+    last: Option<(egui::Id, u64)>,
+    ready: bool,
+    armed: Option<Target>,
+    pressed: Option<egui::Id>,
+}
+
+impl Confirmation {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn observe(&mut self, ui: &Ui, owner: Option<egui::Id>) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        self.ready = self.last.is_some_and(|(key, previous)| {
+            Some(key) == owner && pass.checked_sub(previous) == Some(1)
+        });
+        if !self.ready {
+            self.clear();
+            if owner.is_some() {
+                ui.ctx().request_repaint();
+            }
+        }
+        self.last = owner.map(|key| (key, pass));
+        if ui.input(|i| {
+            i.pointer.primary_pressed()
+                || !(i.pointer.primary_down() || i.pointer.primary_released())
+        }) {
+            self.pressed = None;
+        }
+    }
+
+    fn button(&mut self, ui: &mut Ui, target: Target, title: &str, confirm: &str) -> bool {
+        let armed = self.armed == Some(target);
+        let response = ui.add_enabled(
+            self.ready,
+            egui::Button::new(if armed { confirm } else { title }),
+        );
+        if !super::confirmation::clicked(response, &mut self.pressed) {
+            return false;
+        }
+        self.armed = (!armed).then_some(target);
+        armed
+    }
+}
+
 struct Code {
     value: String,
     id: String,
@@ -317,20 +375,14 @@ impl Page {
                     if ui.button(tr("Copy address", "주소 복사")).clicked() {
                         ui.ctx().copy_text(s(&self.snapshot, "origin").into());
                     }
-                    if ui
-                        .button(if self.confirm == "stop" {
-                            tr("Confirm stop", "연결 중지 확인")
-                        } else {
-                            tr("Stop", "중지")
-                        })
-                        .clicked()
-                    {
-                        if self.confirm == "stop" {
-                            action = Some(("desktop.listener", json!({"enabled":false})));
-                            self.leave();
-                        } else {
-                            self.confirm = "stop".into();
-                        }
+                    if self.confirm.button(
+                        ui,
+                        Target::Listener,
+                        tr("Stop", "중지"),
+                        tr("Confirm stop", "연결 중지 확인"),
+                    ) {
+                        action = Some(("desktop.listener", json!({"enabled":false})));
+                        self.leave();
                     }
                 } else {
                     chip(ui, tr("Off", "꺼짐"), muted());
@@ -383,7 +435,7 @@ impl Page {
                     self.confirm.clear();
                     self.custom = vec!["orchestration:read".into()];
                 }
-                if self.confirm == "stop" {
+                if self.confirm.armed == Some(Target::Listener) {
                     caption(
                         ui,
                         tr(
@@ -456,28 +508,23 @@ impl Page {
         let devices = rows(state, "connectDevices");
         if !devices.is_empty() {
             heading(ui, tr("Approved devices", "승인한 기기"));
-            for row in devices {
+            for (index, row) in devices.iter().enumerate() {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(s(&row["client"], "label"));
                     ui.monospace(s(row, "verificationCode"));
                     caption(ui, &date(&row["approvedAt"]));
                     let key = s(row, "proofKeyThumbprint");
-                    if ui
-                        .button(if self.confirm == key {
-                            tr("Confirm revocation", "승인 취소 확인")
-                        } else {
-                            tr("Revoke approval", "승인 취소")
-                        })
-                        .clicked()
+                    if self.confirm.button(
+                        ui,
+                        Target::Device(index),
+                        tr("Revoke approval", "승인 취소"),
+                        tr("Confirm revocation", "승인 취소 확인"),
+                    ) && !key.trim().is_empty()
                     {
-                        if self.confirm == key {
-                            action = Some((
-                                "desktop.access.connect-devices/revoke",
-                                json!({"proofKeyThumbprint":key}),
-                            ));
-                        } else {
-                            self.confirm = key.into();
-                        }
+                        action = Some((
+                            "desktop.access.connect-devices/revoke",
+                            json!({"proofKeyThumbprint":key}),
+                        ));
                     }
                 });
             }
@@ -493,19 +540,14 @@ impl Page {
                 ),
             );
             if sessions.len() > 1
-                && ui
-                    .button(if self.confirm == "all" {
-                        tr("Confirm sign out of all sessions", "모든 세션 종료 확인")
-                    } else {
-                        tr("Sign out all", "모두 로그아웃")
-                    })
-                    .clicked()
+                && self.confirm.button(
+                    ui,
+                    Target::AllSessions,
+                    tr("Sign out all", "모두 로그아웃"),
+                    tr("Confirm sign out of all sessions", "모든 세션 종료 확인"),
+                )
             {
-                if self.confirm == "all" {
-                    action = Some(("desktop.access.clients/revoke-others", json!({})));
-                } else {
-                    self.confirm = "all".into();
-                }
+                action = Some(("desktop.access.clients/revoke-others", json!({})));
             }
         });
         if sessions.is_empty() {
@@ -514,7 +556,7 @@ impl Page {
                 tr("No devices connected yet.", "아직 연결된 기기가 없습니다."),
             );
         }
-        for row in sessions {
+        for (index, row) in sessions.iter().enumerate() {
             let client = &row["client"];
             let id = s(row, "sessionId");
             ui.push_id(id, |ui| {
@@ -533,22 +575,15 @@ impl Page {
                         }
                         if row["current"] == true {
                             chip(ui, tr("This device", "현재 기기"), accent());
-                        } else if ui
-                            .button(if self.confirm == id {
-                                tr("Confirm disconnect", "연결 해제 확인")
-                            } else {
-                                tr("Disconnect", "연결 해제")
-                            })
-                            .clicked()
+                        } else if self.confirm.button(
+                            ui,
+                            Target::Session(index),
+                            tr("Disconnect", "연결 해제"),
+                            tr("Confirm disconnect", "연결 해제 확인"),
+                        ) && !id.trim().is_empty()
                         {
-                            if self.confirm == id {
-                                action = Some((
-                                    "desktop.access.clients/revoke",
-                                    json!({"sessionId":id}),
-                                ));
-                            } else {
-                                self.confirm = id.into();
-                            }
+                            action =
+                                Some(("desktop.access.clients/revoke", json!({"sessionId":id})));
                         }
                     });
                     caption(
@@ -584,11 +619,15 @@ impl Page {
 
 impl App {
     pub(super) fn refresh_access(&mut self) {
+        self.settings.access.confirm.clear();
         self.jobs.access_changed();
         self.load(Job::Connections, "desktop.access.list", json!({}));
     }
     pub(crate) fn receive_access(&mut self, job: Job, result: Result<Value, String>) {
         let view = &mut self.settings.access;
+        // Also clear on errors and on identical or A-B-A responses received
+        // before the next paint. No old press can authorize a new list.
+        view.confirm.clear();
         let data = match result {
             Ok(v) => v,
             Err(e) => {
@@ -609,7 +648,6 @@ impl App {
             view.check = Some(Instant::now() + Duration::from_secs(15));
             return;
         }
-        view.confirm.clear();
         view.message.clear();
         if let Some(code) = data["credential"].as_str()
             && self.settings.visible
@@ -659,9 +697,30 @@ impl App {
         if view.snapshot.is_null() {
             return;
         }
-        let request = ui
+        let clock = self.jobs.provider_clock();
+        let policy = Policy::from_config(&self.config);
+        let environment = s(&self.config["environment"], "environmentId");
+        // The desktop snapshot revision and access watch use the same counter.
+        let current = !busy
+            && !self.jobs.busy(Job::Connections)
+            && !self.jobs.busy(Job::Config)
+            && view.snapshot["revision"].as_u64() == Some(clock.1)
+            && !environment.trim().is_empty();
+        view.confirm.observe(
+            ui,
+            current.then(|| {
+                egui::Id::new((
+                    self.generation,
+                    environment,
+                    clock,
+                    policy.denial("remote").is_some(),
+                    policy.denial("local-browser").is_some(),
+                    policy.denial("connect").is_some(),
+                ))
+            }),
+        );
+        let mut request = ui
             .add_enabled_ui(!busy, |ui| {
-                let policy = Policy::from_config(&self.config);
                 let listener = view.listener(ui, policy);
                 let devices = view.devices(ui, policy);
                 listener.or(devices)
@@ -689,6 +748,16 @@ impl App {
                     "터미널 사용 권한이 있는 기기만 이 컴퓨터의 로컬 포트에 접속할 수 있습니다. 끄면 열린 연결도 종료됩니다.",
                 ),
             );
+        }
+        if self.jobs.provider_clock() != clock {
+            view.confirm.clear();
+            request = request.filter(|(op, input)| match *op {
+                "desktop.listener" => input["enabled"] != false,
+                "desktop.access.clients/revoke"
+                | "desktop.access.clients/revoke-others"
+                | "desktop.access.connect-devices/revoke" => false,
+                _ => true,
+            });
         }
         if let Some((op, input)) = request {
             view.message.clear();

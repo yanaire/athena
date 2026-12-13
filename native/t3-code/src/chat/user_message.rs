@@ -11,31 +11,76 @@ pub(super) fn plain(item: &Value) -> bool {
         && !s(item, "text").trim().is_empty()
 }
 
+// epaint 0.33 treats kana and ideographs as break opportunities but
+// not Hangul. Limit syllable wrapping to simple Korean prose; keep the
+// normal word boundaries for names, numbers, links and mixed scripts.
+fn hangul_prose(text: &str) -> bool {
+    text.chars()
+        .all(|ch| matches!(ch, '가'..='힣' | ' ' | '\n' | '.' | ',' | '!' | '?'))
+}
+
 pub(super) fn bubble(ui: &mut Ui, text: &str, editable: bool) -> bool {
     let previous = ui.response().rect;
     ui.with_layout(Layout::top_down(Align::RIGHT), |ui| {
         ui.set_max_width(ui.available_width() * 0.8);
-        let bubble = Frame::new()
+        let mut bubble = Frame::new()
             .fill(bubble_color(ui.visuals().dark_mode))
             .corner_radius(16)
             .inner_margin(12);
-        // Align the whole bubble to the right, not the text on each line.
-        // Let egui wrap long words and keep its usual selectable Label.
-        // ChatMarkdown uses text-sm with leading-relaxed in the pinned UI.
-        let size = egui::TextStyle::Body.resolve(ui.style()).size;
-        let body = egui::WidgetText::from(RichText::new(text).line_height(Some(size * 1.625)))
-            .into_galley(
-                ui,
-                Some(egui::TextWrapMode::Wrap),
-                (ui.available_width() - bubble.total_margin().sum().x).max(1.),
-                egui::TextStyle::Body,
-            );
+        let width = (ui.available_width() - bubble.total_margin().sum().x).max(1.);
+        let style = egui::TextStyle::Body.resolve(ui.style());
+        let face = crate::theme::heading::font(ui.painter(), style.size, false);
+        let hangul = text.contains(|ch: char| ('가'..='힣').contains(&ch));
+        let regular = style.family == egui::FontFamily::Proportional
+            && ui.style().override_font_id.is_none()
+            && ui.style().override_text_style.is_none()
+            && matches!(face.family, egui::FontFamily::Name(_))
+            && (!hangul || ui.fonts_mut(|f| f.has_glyph(&face, '가')));
+        let korean = regular && hangul && hangul_prose(text);
+        let mut rich = RichText::new(text).line_height(Some(style.size * 1.625));
+        if regular {
+            // Inter's line box sits high in the native label. Redistribute
+            // one point of leading without changing the 24pt total padding.
+            bubble.inner_margin.top += 1;
+            bubble.inner_margin.bottom -= 1;
+            rich = rich.font(face);
+        }
+        if korean {
+            // Compensate fractional syllable advances in the fallback face.
+            rich = rich.extra_letter_spacing(0.1);
+        }
+        let wrap = egui::text::TextWrapping {
+            max_width: width,
+            break_anywhere: korean,
+            ..Default::default()
+        };
+        let mut body = egui::WidgetText::from(rich).into_galley_impl(
+            ui.ctx(),
+            ui.style(),
+            wrap,
+            egui::TextStyle::Body.into(),
+            ui.text_valign(),
+        );
+        // Do not strand punctuation or spaces at a soft line start. Never
+        // insert a separator: the same selectable Label owns the exact text.
+        if korean
+            && body.rows.windows(2).any(|pair| {
+                !pair[0].ends_with_newline
+                    && pair[1]
+                        .glyphs
+                        .first()
+                        .is_some_and(|g| !('가'..='힣').contains(&g.chr))
+            })
+        {
+            let mut job = (*body.job).clone();
+            job.wrap.break_anywhere = false;
+            body = ui.painter().layout_job(job);
+        }
         ui.spacing_mut().item_spacing.y = 4.;
         // A line broken at whitespace is shorter than the CSS wrap width.
         // Keep a wrapped paragraph at that width; explicitly short lines
         // (for example a two-line address) still hug their content.
         let soft_wrapped = body.rows.len() > text.split('\n').count();
-        let width = (ui.available_width() - bubble.total_margin().sum().x).max(1.);
         bubble.show(ui, |ui| {
             if soft_wrapped {
                 ui.set_min_width(width);
