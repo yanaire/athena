@@ -196,11 +196,7 @@ pub(in crate::chat) fn controls(app: &mut App, ui: &mut Ui, composer: Rect) {
         app.toggle_panel(crate::panels::Panel::Diff);
     }
     line.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let label = if app.runtime == "approval-required" {
-            tr("Supervised", "승인 필요")
-        } else {
-            super::super::mode_label(&app.runtime)
-        };
+        let label = super::super::mode_label(&app.runtime);
         ui.menu_button(view(label), |ui| {
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 app.permission_control(ui);

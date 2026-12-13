@@ -33,13 +33,22 @@ pub use queue::Queue;
 mod timeline;
 mod user_message;
 
-fn mode_label(mode: &str) -> &'static str {
+// The fork uses the same localized permission names in the composer,
+// its mode picker, and the model panel. Never label an unrecognized mode
+// as supervised.
+pub(crate) fn known_mode_label(mode: &str) -> Option<&'static str> {
+    use crate::locale::tr;
     match mode {
-        "auto-accept-edits" => crate::locale::tr("Allow edits", "편집 허용"),
-        "auto" => crate::locale::tr("Auto review", "자동 검토"),
-        "full-access" => crate::locale::tr("Full access", "전체 접근"),
-        _ => crate::locale::tr("Ask for approval", "승인 필요"),
+        "approval-required" => Some(tr("Supervised", "감독")),
+        "auto-accept-edits" => Some(tr("Auto-accept edits", "편집 자동 수락")),
+        "auto" => Some(tr("Auto", "자동")),
+        "full-access" => Some(tr("Full access", "전체 액세스")),
+        _ => None,
     }
+}
+
+fn mode_label(mode: &str) -> &'static str {
+    known_mode_label(mode).unwrap_or_else(|| crate::locale::tr("Unavailable", "사용 불가"))
 }
 
 fn card() -> Frame {
@@ -48,6 +57,68 @@ fn card() -> Frame {
         .corner_radius(12)
         .inner_margin(14)
         .stroke(Stroke::new(1_f32, border()))
+}
+
+#[cfg(test)]
+mod pending_tests;
+
+// A refreshed projection arrives before keyboard shortcuts, while egui can
+// still report focus on the previous frame's composer. A pending request owns
+// input even when its matching card hasn't arrived in the timeline yet.
+struct PendingInput<'a> {
+    blocks_send: bool,
+    card: Option<&'a Value>,
+}
+
+fn pending_input(detail: &Value) -> PendingInput<'_> {
+    let request = rows(detail, "runtimeRequests")
+        .iter()
+        .find(|r| r["status"] == "pending");
+    let items = rows(detail, "turnItems");
+    let card = request
+        .and_then(|r| items.iter().find(|t| t["id"] == r["id"]))
+        .or_else(|| {
+            items
+                .iter()
+                .find(|t| t["secretStatus"] == "pending" && t["completedAt"].is_null())
+        });
+    PendingInput {
+        blocks_send: request.is_some() || card.is_some(),
+        card,
+    }
+}
+
+// Either projection can arrive first. The server also summarizes inline
+// guest-link cards here. Only a matching live link in the actual timeline
+// is known not to replace the composer; never infer it from "userOnly".
+pub(crate) fn prompt_pending(summary: &Value, detail: &Value) -> bool {
+    if pending_input(detail).blocks_send {
+        return true;
+    }
+    let request = &summary["pendingRuntimeRequest"];
+    if request.is_null() {
+        return false;
+    }
+    let id = s(request, "id");
+    if id.is_empty() || request["userOnly"] != true {
+        return true;
+    }
+    let mut matching = rows(detail, "turnItems").iter().filter(|t| t["id"] == id);
+    !matching.next().is_some_and(|item| {
+        item["type"] == "link_request"
+            && item["linkStatus"] == "pending"
+            && item["completedAt"].is_null()
+            && matching.next().is_none()
+    })
+}
+
+impl App {
+    pub(crate) fn awaiting_composer_reply(&self) -> bool {
+        prompt_pending(
+            self.command_target().map_or(&Value::Null, |t| t.row),
+            &self.detail,
+        )
+    }
 }
 
 impl App {
@@ -70,20 +141,7 @@ impl App {
                 .chat_width
                 .lane(lane, ui.ctx().content_rect().width())
         };
-        let pending = rows(&self.detail, "runtimeRequests")
-            .iter()
-            .find(|r| r["status"] == "pending")
-            .and_then(|r| {
-                rows(&self.detail, "turnItems")
-                    .iter()
-                    .find(|t| t["id"] == r["id"])
-            })
-            .or_else(|| {
-                rows(&self.detail, "turnItems")
-                    .iter()
-                    .find(|t| t["secretStatus"] == "pending" && t["completedAt"].is_null())
-            })
-            .cloned();
+        let pending = pending_input(&self.detail).card.cloned();
         let id = ui.id().with(("input-height", pending.is_some()));
         let height = ui
             .data(|d| d.get_temp::<f32>(id))
@@ -432,6 +490,7 @@ impl App {
             && !self.jobs.busy(Job::Mutate)
             && !self.jobs.busy(Job::Attachment)
             && !self.voice.busy()
+            && !self.awaiting_composer_reply()
     }
 
     fn composer_completion(&mut self, ui: &mut Ui, input_id: egui::Id, running: bool) {
@@ -665,6 +724,9 @@ impl App {
     }
 
     pub fn send_message(&mut self, running: bool) {
+        if self.awaiting_composer_reply() {
+            return;
+        }
         if matches!(
             s(&self.detail["thread"]["handoff"], "state"),
             "departing" | "departed"

@@ -35,13 +35,18 @@ pub(super) fn favorites(config: &Value) -> HashSet<(&str, &str)> {
         .collect()
 }
 
+pub(super) fn provider<'a>(config: &'a Value, id: &str) -> Option<&'a Value> {
+    let mut matches = rows(config, "providers")
+        .iter()
+        .filter(|p| p["instanceId"] == id);
+    matches
+        .next()
+        .filter(|_| matches.next().is_none() && valid_instance_id(id))
+}
+
 pub(super) fn title(config: &Value, active: (&str, &str)) -> String {
     let providers = rows(config, "providers");
-    let mut matches = providers.iter().filter(|p| p["instanceId"] == active.0);
-    let Some(p) = matches
-        .next()
-        .filter(|_| matches.next().is_none() && valid_instance_id(active.0))
-    else {
+    let Some(p) = provider(config, active.0) else {
         return active.1.to_owned();
     };
     let mut models = rows(p, "models").iter().filter(|m| m["slug"] == active.1);
@@ -65,10 +70,9 @@ pub(super) fn title(config: &Value, active: (&str, &str)) -> String {
     format!("{provider} · {name}")
 }
 
-fn compact_title<'a>(config: &'a Value, active: (&str, &str), full: &'a str) -> &'a str {
+pub(super) fn compact_title<'a>(config: &'a Value, active: (&str, &str), full: &'a str) -> &'a str {
     let providers = rows(config, "providers");
-    let mut selected = providers.iter().filter(|p| p["instanceId"] == active.0);
-    let Some(p) = selected.next().filter(|_| selected.next().is_none()) else {
+    let Some(p) = provider(config, active.0) else {
         return full;
     };
     let Some(model) = rows(p, "models").iter().find(|m| m["slug"] == active.1) else {
@@ -76,7 +80,6 @@ fn compact_title<'a>(config: &'a Value, active: (&str, &str), full: &'a str) -> 
     };
     let name = s(model, "name");
     if name.trim().is_empty()
-        || !valid_instance_id(active.0)
         || full.starts_with('[')
         || providers
             .iter()
@@ -106,36 +109,15 @@ impl Picker {
         // Keep duplicate accounts explicit. Only abbreviate the provider
         // when its model is unique, retaining the qualified tooltip.
         let condensed = compact_title(config, active, &label);
-        let size = egui::vec2(
-            (ui.painter()
-                .layout_no_wrap(
-                    condensed.to_owned(),
-                    egui::FontId::proportional(14.),
-                    crate::theme::ink(),
-                )
-                .size()
-                .x
-                + 24.)
-                .clamp(72., 184.)
-                .min(ui.available_width().max(36.)),
-            ui.spacing().interact_size.y,
-        );
+        let provider = provider(config, active.0)
+            .map(|p| s(p, "displayName"))
+            .filter(|name| !name.trim().is_empty());
         let button = ui
             .push_id(("model", self.epoch, active), |ui| {
                 if self.visit.is_none() {
                     ui.disable();
                 }
-                ui.add_sized(
-                    size,
-                    egui::Button::new(egui::RichText::new(condensed).size(14.))
-                        .frame(false)
-                        .truncate(),
-                )
-                .on_hover_text(&label)
-                .on_disabled_hover_text(crate::locale::tr(
-                    "Checking the model catalog.",
-                    "모델 목록을 확인하고 있습니다.",
-                ))
+                display::trigger(ui, &label, condensed, provider, self.open())
             })
             .inner;
         #[cfg(feature = "smoke")]
@@ -152,19 +134,18 @@ impl Picker {
             }
             return;
         }
-        if button.clicked() {
+        if valid_click(&button) {
             self.open_at(button.rect, config, active);
         }
     }
 
     pub(super) fn open_at(&mut self, anchor: egui::Rect, config: &Value, active: (&str, &str)) {
         if let Some(visit) = &self.visit {
-            let entries = items(config, &visit.project);
+            let entries = visit.entries(config);
             let favorites = favorites(config);
-            let scope = if entries
-                .iter()
-                .any(|item| Scope::Favorites.includes(item, &favorites))
-            {
+            let scope = if entries.iter().any(|item| {
+                item.barrier != Barrier::Provider && Scope::Favorites.includes(item, &favorites)
+            }) {
                 Scope::Favorites
             } else {
                 entries
@@ -194,93 +175,86 @@ impl Picker {
     }
 }
 
-// Keep selection modal (outside clicks never pass through). Pointer opening
-// anchors at the trigger; the keyboard-only command stays centered.
-pub(super) fn popup(id: Id, ctx: &Context, anchor: Option<egui::Rect>) -> egui::Modal {
-    let modal = egui::Modal::new(id);
-    let Some(anchor) = anchor else {
-        return modal;
-    };
-    let above = anchor.center().y > ctx.content_rect().center().y;
-    let (pivot, point) = if above {
-        (
-            egui::Align2::LEFT_BOTTOM,
-            anchor.left_top() - egui::vec2(0., 4.),
-        )
-    } else {
-        (
-            egui::Align2::LEFT_TOP,
-            anchor.left_bottom() + egui::vec2(0., 4.),
-        )
-    };
-    let area = egui::Area::new(id)
-        .kind(egui::UiKind::Modal)
-        .order(egui::Order::Foreground)
-        .sense(egui::Sense::hover())
-        .pivot(pivot)
-        .fixed_pos(point);
-    modal.area(area).backdrop_color(egui::Color32::TRANSPARENT)
+// Each eligible instance owns one contiguous group, regardless of how
+// many slugs it exposes. The rail and keyboard share this exact ordering.
+pub(super) fn providers<'a, 'b>(entries: &'a [Item<'b>]) -> impl Iterator<Item = &'a Item<'b>> {
+    entries
+        .chunk_by(|a, b| a.key.instance == b.key.instance)
+        .map(|group| &group[0])
 }
 
 impl Search {
-    // Install the side rail only while browsing. Preserve its exact scope
-    // across global searches; selecting an account never selects its model.
-    pub(super) fn list_area(
-        &mut self,
-        ui: &mut Ui,
-        entries: &[Item<'_>],
-        composing: bool,
-    ) -> egui::Ui {
-        let mut body = ui.available_rect_before_wrap();
-        #[cfg(test)]
-        self.tabs.clear();
-        if self.query.trim().is_empty() {
-            let mut left = body;
-            left.set_width(body.width() * 0.28);
-            body.set_left(left.right() + ui.spacing().item_spacing.x);
-            let mut rail = ui.new_child(egui::UiBuilder::new().id_salt("accounts").max_rect(left));
-            rail.set_clip_rect(left.intersect(ui.clip_rect()));
-            egui::ScrollArea::vertical()
-                .id_salt("providers")
-                .show(&mut rail, |ui| {
-                    let mut tab = |scope: Scope, label: &str| {
-                        let response = ui
-                            .push_id(&scope, |ui| {
-                                ui.add(
-                                    egui::Button::selectable(self.scope == scope, label)
-                                        .truncate()
-                                        .min_size(egui::vec2(
-                                            ui.available_width(),
-                                            ui.spacing().interact_size.y,
-                                        )),
-                                )
-                                .on_hover_text(label)
-                            })
-                            .inner;
-                        #[cfg(test)]
-                        self.tabs
-                            .push((label.to_owned(), response.interact_rect.center()));
-                        if response.clicked() && !composing {
-                            self.scope = scope;
-                            self.highlighted = None;
-                            self.focused = false;
-                            self.visible = false;
-                        }
-                    };
-                    tab(Scope::All, crate::locale::tr("All", "전체"));
-                    tab(Scope::Favorites, crate::locale::tr("Favorites", "즐겨찾기"));
-                    let mut previous = None;
-                    for entry in entries {
-                        if previous != Some(&entry.key.instance) {
-                            tab(Scope::provider(entry), &entry.provider);
-                            previous = Some(&entry.key.instance);
-                        }
+    // Every tab has a full localized name for hover and keyboard/AX.
+    // Keep the All scope available without displacing the active provider.
+    pub(super) fn rail(&mut self, left: &mut Ui, entries: &[Item<'_>], composing: bool, field: Id) {
+        let from_query = !composing
+            && self.query.is_empty()
+            && left.memory(|m| m.has_focus(field))
+            && left.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft));
+        left.spacing_mut().item_spacing.y = 4.;
+        egui::ScrollArea::vertical()
+            .id_salt("providers")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(left, |ui| {
+                let mut tab = |ui: &mut Ui, scope: Scope, name: &str, disabled: bool| {
+                    let selected = self.scope == scope;
+                    let response = ui
+                        .push_id(&scope, |ui| {
+                            if disabled {
+                                ui.disable();
+                            }
+                            display::tab(ui, &scope, selected, name)
+                                .on_disabled_hover_text(transfer::blocked_reason())
+                        })
+                        .inner;
+                    #[cfg(test)]
+                    self.tabs
+                        .push((name.to_owned(), response.interact_rect.center()));
+                    if selected && from_query {
+                        response.request_focus();
                     }
-                });
-        }
-        let mut list = ui.new_child(egui::UiBuilder::new().id_salt("models").max_rect(body));
-        list.set_clip_rect(body.intersect(ui.clip_rect()));
-        list
+                    if response.gained_focus() || (!self.focused && selected) {
+                        response.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                    }
+                    if response.has_focus()
+                        && !response.hovered()
+                        && response.interact_rect.contains(response.rect.center())
+                    {
+                        response.show_tooltip_text(name);
+                    }
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::SelectableLabel,
+                            response.enabled(),
+                            selected,
+                            name,
+                        )
+                    });
+                    if !composing
+                        && response.has_focus()
+                        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight))
+                    {
+                        self.focused = false;
+                    }
+                    if !disabled && valid_click(&response) && !composing && !from_query {
+                        self.scope = scope;
+                        self.highlighted = None;
+                        self.focused = false;
+                        self.visible = false;
+                    }
+                };
+                tab(ui, Scope::Favorites, tr("Favorites", "즐겨찾기"), false);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(36., 1.), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 0, border());
+                for disabled in [false, true] {
+                    for entry in providers(entries)
+                        .filter(|row| (row.barrier == Barrier::Provider) == disabled)
+                    {
+                        tab(ui, Scope::provider(entry), &entry.provider, disabled);
+                    }
+                }
+                tab(ui, Scope::All, tr("All", "전체"), false);
+            });
     }
 }
 

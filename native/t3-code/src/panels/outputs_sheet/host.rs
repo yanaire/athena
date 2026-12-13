@@ -3,7 +3,7 @@
 //! suspends the sheet without shrinking the chat or losing the tab.
 use super::Shield;
 use crate::{
-    app::{App, rows},
+    app::App,
     commands::composer_id,
     jobs::Job,
     locale::{is_ko, tr},
@@ -35,12 +35,7 @@ impl App {
             ]
             .into_iter()
             .any(|job| self.jobs.busy(job))
-            && !rows(&self.detail, "runtimeRequests")
-                .iter()
-                .any(|r| r["status"] == "pending")
-            && !rows(&self.detail, "turnItems")
-                .iter()
-                .any(|r| r["secretStatus"] == "pending" && r["completedAt"].is_null())
+            && !self.awaiting_composer_reply()
     }
 
     pub(crate) fn prepare_outputs_sheet(&mut self, ctx: &Context) -> Option<Shield> {

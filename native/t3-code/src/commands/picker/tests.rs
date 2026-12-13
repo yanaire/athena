@@ -1,6 +1,10 @@
 use super::*;
 use egui::{Event, ImeEvent, PointerButton, Pos2, RawInput, Rect, vec2};
 
+mod cycle_keys;
+mod docked;
+mod interrupted;
+
 // Real egui input. Capture only the arguments that may reach change_model;
 // no workspace, host, configuration writes or provider invocation.
 struct Driver {
@@ -15,6 +19,11 @@ struct Driver {
     clock: (i64, u64),
     sent: Vec<(String, String)>,
     painted: Vec<String>,
+    drawn: Vec<(String, Pos2)>,
+    reported: Vec<egui::WidgetInfo>,
+    screen: egui::Vec2,
+    docked: bool,
+    status: display::Status,
 }
 
 fn key(key: Key) -> Event {
@@ -48,6 +57,11 @@ impl Driver {
             clock: (1, 1),
             sent: vec![],
             painted: vec![],
+            drawn: vec![],
+            reported: vec![],
+            screen: vec2(1360., 880.),
+            docked: false,
+            status: display::Status::default(),
         };
         d.render();
         if palette {
@@ -81,14 +95,19 @@ impl Driver {
             },
             &self.settings,
             self.clock,
+            "codex",
         )
     }
     fn frame(&mut self, events: Vec<Event>) {
+        self.frame_with_focus(events, true);
+    }
+    fn frame_with_focus(&mut self, events: Vec<Event>, focused: bool) {
         let ctx = self.ctx.clone();
         let output = ctx.run(
             RawInput {
+                focused,
                 events,
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360., 880.))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)),
                 ..Default::default()
             },
             |ctx| {
@@ -97,19 +116,61 @@ impl Driver {
                 let picker = &mut self.commands.picker;
                 picker.points.clear();
                 let active = ("codex", "first");
-                egui::CentralPanel::default()
-                    .show(ctx, |ui| picker.trigger(ui, &self.config, active));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if self.docked {
+                        let panel = Rect::from_min_max(
+                            egui::pos2(8., self.screen.y - 60.),
+                            egui::pos2(self.screen.x - 126., self.screen.y - 28.),
+                        );
+                        let mut bar = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(panel)
+                                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                        );
+                        picker.trigger(&mut bar, &self.config, active);
+                    } else {
+                        picker.trigger(ui, &self.config, active);
+                    }
+                });
+                let composing = self.commands.ime_owner.is_some();
+                // The harness has no application or workspace. Test the
+                // normal modelPickerOpen rule and competing inactive rules.
+                let step = picker.provider_step(ctx, &self.config, composing, |when| {
+                    when.is_null() || s(when, "name") == "modelPickerOpen"
+                });
                 if let Some(request) =
-                    picker.window(ctx, &self.config, self.commands.ime_owner.is_some(), active)
-                    && let Some(pair) =
-                        self.commands
-                            .picker
-                            .checked(self.visit(), &self.config, request)
+                    picker.window(ctx, &self.config, composing, active, self.status, step)
+                    && let Some(pair) = self.commands.picker.checked(
+                        self.visit(),
+                        &self.config,
+                        &self.detail,
+                        request,
+                    )
                 {
                     self.sent.push(pair);
                 }
             },
         );
+        self.reported.extend(
+            output
+                .platform_output
+                .events
+                .iter()
+                .map(|event| event.widget_info().clone()),
+        );
+        self.drawn = output
+            .shapes
+            .iter()
+            .filter_map(|clip| {
+                let egui::Shape::Text(t) = &clip.shape else {
+                    return None;
+                };
+                let pt = t.pos + t.galley.rect.center().to_vec2();
+                clip.clip_rect
+                    .contains(pt)
+                    .then(|| (t.galley.text().to_owned(), pt))
+            })
+            .collect();
         // Check the visible label in the real clipped output, independently
         // of the picker's own hit rectangles and activation guard.
         self.painted = output
@@ -239,7 +300,7 @@ fn a_stale_row_cannot_cross_checks_or_fall_back_to_its_neighbor() {
         assert!(
             d.commands
                 .picker
-                .checked(d.visit(), config, ticket())
+                .checked(d.visit(), config, &d.detail, ticket())
                 .is_none()
         )
     };

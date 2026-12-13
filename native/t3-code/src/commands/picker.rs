@@ -8,7 +8,12 @@ use crate::{
 use egui::Id;
 use std::collections::HashSet;
 
+mod cycle;
+mod display;
 mod filters;
+mod handoff;
+mod transfer;
+use transfer::Barrier;
 mod search;
 mod slash;
 use filters::Scope;
@@ -22,13 +27,21 @@ struct Visit {
     thread: String,
     generation: u64,
     clock: (i64, u64),
+    transfer: Option<transfer::Transfer>,
 }
 
 impl Visit {
-    fn current(target: &ThreadTarget<'_>, settings: &Settings, clock: (i64, u64)) -> Option<Self> {
+    fn current(
+        target: &ThreadTarget<'_>,
+        settings: &Settings,
+        clock: (i64, u64),
+        current: &str,
+    ) -> Option<Self> {
         let project = settings.ready_checkout(target)?;
         let thread = &target.detail["thread"];
-        if target.thread.is_empty()
+        if settings.visible
+            || target.thread.is_empty()
+            || prompt_pending(target.row, target.detail)
             || [target.row, thread]
                 .iter()
                 .any(|t| matches!(s(&t["handoff"], "state"), "departing" | "departed"))
@@ -43,6 +56,7 @@ impl Visit {
             thread: target.thread.into(),
             generation: target.generation,
             clock,
+            transfer: transfer::Transfer::read(target, current),
         })
     }
 }
@@ -63,6 +77,8 @@ struct Item<'a> {
     label: &'a str,
     short: &'a str,
     sub: &'a str,
+    group: Option<&'a str>,
+    barrier: Barrier,
 }
 
 impl Item<'_> {
@@ -201,6 +217,8 @@ fn items<'a>(config: &'a Value, project: &str) -> Vec<Item<'a>> {
                 label: if label.trim().is_empty() { id } else { label },
                 short: s(m, "shortName"),
                 sub: s(m, "subProvider"),
+                group: p["continuation"]["groupKey"].as_str(),
+                barrier: Barrier::Existing,
                 name: if name.trim().is_empty() {
                     slug.into()
                 } else {
@@ -210,6 +228,15 @@ fn items<'a>(config: &'a Value, project: &str) -> Vec<Item<'a>> {
         }
     }
     result
+}
+
+// A held pointer keeps its original egui ID even if a viewport change
+// moves the picker. Never treat a release outside that control as an AX click.
+fn valid_click(r: &egui::Response) -> bool {
+    r.clicked()
+        && (!r.clicked_by(egui::PointerButton::Primary)
+            || r.interact_pointer_pos()
+                .is_some_and(|p| r.interact_rect.contains(p)))
 }
 
 fn plain_enter(input: &egui::InputState) -> bool {
@@ -240,6 +267,7 @@ struct Search {
 #[derive(Default)]
 pub(crate) struct Picker {
     completion: slash::Completion,
+    displaced: Option<Id>,
     visit: Option<Visit>,
     epoch: u64,
     search: Option<Search>,
@@ -252,6 +280,59 @@ pub(crate) struct Picker {
 }
 
 struct Ticket(u64, KeyPair);
+
+use crate::chat::prompt_pending;
+
+impl Picker {
+    // Replies are drained before keyboard dispatch. Retain only the popup
+    // identity (not the query), even if a second reply clears the request.
+    fn displace(&mut self) {
+        if let Some(search) = self.search.as_ref() {
+            self.displaced = Some(search.popup_id(self.epoch));
+            self.reset();
+        }
+    }
+
+    pub(super) fn take_input_barrier(&mut self, ctx: &Context, settings: bool) -> bool {
+        if settings {
+            self.displace();
+        }
+        let Some(popup) = self.displaced.take() else {
+            return false;
+        };
+        let focused = ctx.memory(|m| m.focused());
+        let owned = focused.is_none_or(|id| {
+            id == popup.with("query")
+                || ctx.read_response(id).is_some_and(|r| {
+                    r.layer_id == egui::LayerId::new(egui::Order::Foreground, popup)
+                })
+        });
+        // egui translates Enter and Space into button clicks even when the
+        // original popup has disappeared. Don't move an IME composition
+        // from the discarded search field into a private input. Preserve
+        // unrelated editors, key releases and explicit future input.
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::Key {
+                        key: Key::Enter | Key::Space,
+                        pressed: true,
+                        ..
+                    }
+                ) && !(owned
+                    && matches!(
+                        e,
+                        egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_)
+                    ))
+            });
+        });
+        if owned && let Some(id) = focused {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        true
+    }
+}
 
 impl Picker {
     pub(crate) fn open(&self) -> bool {
@@ -279,11 +360,16 @@ impl Picker {
         &self,
         current: Option<Visit>,
         config: &Value,
+        detail: &Value,
         Ticket(epoch, key): Ticket,
     ) -> Option<(String, String)> {
         let visit = current?;
         if self.epoch != epoch
             || self.visit.as_ref() != Some(&visit)
+            || visit
+                .transfer
+                .as_ref()
+                .is_some_and(|evidence| evidence.rejects(detail, &visit.thread, &key.instance))
             || !items(config, &visit.project)
                 .iter()
                 .any(|item| item.key == key)
@@ -299,50 +385,74 @@ impl Picker {
         config: &Value,
         composing: bool,
         active: (&str, &str),
+        status: display::Status,
+        step: Option<cycle::Step>,
     ) -> Option<Ticket> {
         let search = self.search.as_mut()?;
         let visit = self.visit.as_ref()?;
-        let entries = items(config, &visit.project);
+        let mut entries = visit.entries(config);
         let current = entries
             .iter()
             .find(|v| v.key.instance == active.0 && v.key.slug == active.1);
         let bound = Id::new((active, current.map(|v| v.key.profile)));
+        let available = current.is_some();
         let favorites = filters::favorites(config);
         if search.current.replace(bound).is_some_and(|id| id != bound)
             || (matches!(search.scope, Scope::Instance(_, _))
-                && !entries
-                    .iter()
-                    .any(|row| search.scope.includes(row, &favorites)))
+                && !entries.iter().any(|row| {
+                    row.barrier != Barrier::Provider && search.scope.includes(row, &favorites)
+                }))
         {
             self.close();
             return None;
         }
         let mut selected = None;
         let mut invalid = false;
-        let opening = !search.focused;
-        let popup = Id::new(("model-palette", self.epoch, search.anchor.is_some()));
-        let modal = filters::popup(popup, ctx, search.anchor).show(ctx, |ui| {
-            let room = ctx.content_rect().size() - egui::vec2(32., 32.);
-            ui.set_width(room.x.clamp(1., 515.));
-            ui.set_height(room.y.clamp(1., 370.));
-            let mut pane = search.list_area(ui, &entries, composing);
-            let ui = &mut pane;
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut search.query)
-                    .id(popup.with("query"))
-                    // Enter may need to reveal the result first. Keep focus
-                    // in this field instead of taking it back after a blur.
-                    .return_key(None)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(crate::locale::tr(
-                        "Search providers and models",
-                        "제공자 · 모델 검색",
-                    )),
-            );
-            if !search.focused {
-                field.request_focus();
-                search.focused = true;
+        let popup = search.popup_id(self.epoch);
+        // A provider command never accepts a model, including a mixed
+        // pointer, Enter or IME frame. Check the old account before moving.
+        let opening = !search.focused || step.is_some();
+        if let Some(step) = step
+            && !composing
+        {
+            if search
+                .highlighted
+                .as_ref()
+                .is_some_and(|key| !entries.iter().any(|row| &row.key == key))
+            {
+                self.close();
+                return None;
             }
+            search.cycle(step, &entries, current, &favorites, ctx, popup);
+        }
+        let bounds = display::bounds(ctx.content_rect(), search.anchor);
+        let modal = display::popup(
+            popup,
+            bounds,
+            search.anchor.is_some(),
+            ctx.style().visuals.dark_mode,
+        )
+        .show(ctx, |ui| {
+            ui.set_width(bounds.width() - 2.);
+            ui.set_height(bounds.height() - 2.);
+            let title = filters::title(config, active);
+            let model = available.then(|| filters::compact_title(config, active, &title));
+            let (mut pane, field) = search.layout(
+                ui,
+                popup,
+                &entries,
+                composing,
+                model,
+                if model.is_some() {
+                    status
+                } else {
+                    display::Status::default()
+                },
+            );
+            entries.retain(|row| row.barrier != Barrier::Provider);
+            let ui = &mut pane;
+            let qualified =
+                !matches!(search.scope, Scope::Instance(_, _)) || !search.query.trim().is_empty();
             let entries = if search.query.trim().is_empty() {
                 entries
                     .into_iter()
@@ -355,13 +465,18 @@ impl Picker {
                 search.highlighted = None;
             }
             // Never clamp an obsolete keyboard index onto a different row.
-            let mut cursor = 0;
+            let enabled = |row: &Item<'_>| row.barrier == Barrier::Existing;
+            let mut cursor = entries.iter().position(enabled);
             if let Some(key) = &search.highlighted {
                 let Some(index) = entries.iter().position(|row| &row.key == key) else {
                     invalid = true;
                     return;
                 };
-                cursor = index;
+                if !enabled(&entries[index]) {
+                    invalid = true;
+                    return;
+                }
+                cursor = Some(index);
             }
             if entries.is_empty() {
                 caption(
@@ -374,41 +489,52 @@ impl Picker {
                 && field.has_focus()
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown))
             {
-                cursor = (cursor + 1) % entries.len();
+                cursor = cursor.and_then(|at| {
+                    (1..=entries.len())
+                        .map(|i| (at + i) % entries.len())
+                        .find(|&i| enabled(&entries[i]))
+                });
             }
             if !composing
                 && field.has_focus()
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp))
             {
-                cursor = (cursor + entries.len() - 1) % entries.len();
+                cursor = cursor.and_then(|at| {
+                    (1..=entries.len())
+                        .map(|i| (at + entries.len() - i) % entries.len())
+                        .find(|&i| enabled(&entries[i]))
+                });
             }
             // Don't treat a simultaneous query change, focus transfer or
             // keyboard repeat as acceptance of a newly highlighted result.
-            let moved = search.highlighted.as_ref() != Some(&entries[cursor].key);
+            let highlight = cursor.map(|index| &entries[index].key);
+            let moved = search.highlighted.as_ref() != highlight;
             let enter = !moved
                 && !composing
                 && field.has_focus()
                 && ui.memory(|m| m.had_focus_last_frame(field.id))
                 && ui.input(plain_enter);
-            search.highlighted = Some(entries[cursor].key.clone());
+            search.highlighted = highlight.cloned();
             search.reveal |= moved;
             egui::ScrollArea::vertical()
                 .max_height(ui.available_height())
                 .show(ui, |ui| {
                     for (i, item) in entries.iter().enumerate() {
+                        let highlighted = cursor == Some(i);
                         let response = ui
                             .push_id((self.epoch, &item.key), |ui| {
-                                let icon =
-                                    if item.key.instance == active.0 && item.key.slug == active.1 {
-                                        Icon::Check
-                                    } else {
-                                        Icon::Chat
-                                    };
-                                row(ui, icon, &item.title(), cursor == i).on_hover_text(format!(
-                                    "{} · {}",
-                                    item.title(),
-                                    item.key.slug
-                                ))
+                                if !enabled(item) {
+                                    ui.disable();
+                                }
+                                display::model(
+                                    ui,
+                                    item,
+                                    item.key.instance == active.0 && item.key.slug == active.1,
+                                    highlighted,
+                                    qualified || item.provider != item.label,
+                                    Scope::Favorites.includes(item, &favorites),
+                                )
+                                .on_disabled_hover_text(transfer::blocked_reason())
                             })
                             .inner;
                         #[cfg(test)]
@@ -417,18 +543,21 @@ impl Picker {
                             item.provider.clone(),
                             response.interact_rect.center(),
                         ));
+                        if !enabled(item) {
+                            continue;
+                        }
                         // A pointer already hit this row. Keyboard/AX can also
                         // produce clicked(), even on a completely clipped row.
                         let pointer = response.clicked_by(egui::PointerButton::Primary);
                         let clicked = response.clicked() && !pointer;
-                        let mut accept = pointer;
-                        if cursor == i || clicked {
+                        let mut accept = pointer && valid_click(&response);
+                        if highlighted || clicked {
                             let center = response.rect.center();
                             let visible = response.interact_rect.contains(center)
                                 && ctx.content_rect().contains(center)
                                 && ctx.layer_id_at(center) == Some(response.layer_id);
                             if !composing {
-                                if (cursor == i && (search.reveal || (enter && !visible)))
+                                if (highlighted && (search.reveal || (enter && !visible)))
                                     || (clicked && !visible)
                                 {
                                     response.scroll_to_me_animation(
@@ -437,9 +566,9 @@ impl Picker {
                                     );
                                 }
                                 accept |= visible
-                                    && (clicked || (cursor == i && enter && search.visible));
+                                    && (clicked || (highlighted && enter && search.visible));
                             }
-                            if cursor == i {
+                            if highlighted {
                                 search.visible = visible;
                                 search.reveal &= composing;
                             }
@@ -464,11 +593,14 @@ impl App {
         if !self.jobs.provider_catalog_ready(clock) {
             return None;
         }
-        Visit::current(&target, &self.settings, clock)
+        Visit::current(&target, &self.settings, clock, &self.provider)
     }
 
     pub(crate) fn observe_model_picker(&mut self) {
         let visit = self.current_model_visit();
+        if visit.is_none() && self.commands.picker.open() && self.awaiting_composer_reply() {
+            self.commands.picker.displace();
+        }
         self.commands.picker.observe(visit);
     }
 
@@ -479,17 +611,23 @@ impl App {
     }
 
     fn choose_model(&mut self, ticket: Ticket) {
-        if let Some((instance, slug)) =
-            self.commands
-                .picker
-                .checked(self.current_model_visit(), &self.config, ticket)
-        {
+        if let Some((instance, slug)) = self.commands.picker.checked(
+            self.current_model_visit(),
+            &self.config,
+            &self.detail,
+            ticket,
+        ) {
             self.change_model(instance, slug);
         }
     }
 
     pub(crate) fn models(&mut self, ui: &mut Ui) {
-        self.observe_model_picker();
+        // An open trigger only updates its anchor. The window rechecks the
+        // visit before handling input, even when this toolbar is not drawn.
+        // Keep reply-time and explicit-choice checks independent.
+        if !self.commands.picker.open() {
+            self.observe_model_picker();
+        }
         self.commands
             .picker
             .trigger(ui, &self.config, (&self.provider, &self.model));
@@ -497,11 +635,33 @@ impl App {
 
     pub(super) fn model_window(&mut self, ctx: &Context) {
         self.observe_model_picker();
+        if !self.commands.picker.open() {
+            return;
+        }
+        let composing = self.commands.ime_owner.is_some();
+        let editing = ctx.wants_keyboard_input();
+        let step = if self.settings.visible || self.rename.is_some() || self.commands.palette {
+            None
+        } else {
+            self.commands
+                .picker
+                .provider_step(ctx, &self.config, composing, |when| {
+                    self.shortcut_when(when, editing)
+                })
+        };
         if let Some(ticket) = self.commands.picker.window(
             ctx,
             &self.config,
-            self.commands.ime_owner.is_some(),
+            composing,
             (&self.provider, &self.model),
+            display::Status::read(
+                &self.config,
+                &self.provider,
+                &self.runtime,
+                &self.options,
+                self.settings.accounts.blocked(&self.runtime).is_some(),
+            ),
+            step,
         ) {
             self.choose_model(ticket);
         }

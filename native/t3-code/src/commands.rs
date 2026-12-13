@@ -425,14 +425,17 @@ impl App {
     }
 
     pub fn shortcuts(&mut self, ctx: &Context) {
-        if self.commands.begin_keyboard_frame(ctx, &self.thread) {
-            return;
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
+        let ime = self.commands.begin_keyboard_frame(ctx, &self.thread);
+        let settings = !ime && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma));
+        let displaced = self
+            .commands
+            .picker
+            .take_input_barrier(ctx, settings || self.settings.visible);
+        if settings {
             self.open_settings(0);
             return;
         }
-        if self.settings.visible || self.rename.is_some() {
+        if ime || displaced || self.settings.visible || self.rename.is_some() {
             return;
         }
         if self.commands.palette || self.commands.picker.open() {
