@@ -74,6 +74,7 @@ scripts/smoke-native
 
 - 웹 UI를 바꾸면 `scripts/build-web` 후 호스트를 다시 빌드합니다. `target/web-dist`가 생성되어야 서버가 Wasm과 로더를 내장합니다.
 - [데스크톱 검사](scripts/smoke-native)는 GUI 세션, Git, Node, Chrome 또는 Chromium이 필요합니다. 임시 프로젝트와 모의 제공자를 준비하고 `target/desktop-smoke.*/out/`에 화면을 저장합니다. 이 검사는 화면 상태 진입과 렌더링을 검증합니다. 원본과 시각적으로 일치하는지는 별도 확인이 필요합니다.
+- 별도 입력 검사: `scripts/smoke-native --widget-input`은 새 임시 프로필에서 egui 입력 이벤트로 ‘새 대화’와 작성창을 클릭하고, 완성된 한글 한 문장을 입력한 뒤 Enter를 누릅니다. 같은 프로젝트의 새 대화 하나와 읽기 전용 모의 응답 한 건만 허용합니다. 성공 시 `target/desktop-input.*/out/`에 전후 화면 4장과 `input.json`이 생깁니다. 설치판이나 운영체제 IME, 외부 계정의 동작을 검증하는 시험은 아닙니다.
 
 ### 원본 클라이언트와의 호환성
 

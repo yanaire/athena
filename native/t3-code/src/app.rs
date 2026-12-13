@@ -671,6 +671,10 @@ impl App {
             });
         });
         ui.add_space(19.);
+        #[cfg(feature = "smoke")]
+        if let Some(smoke) = &mut self.smoke {
+            smoke.observe_new_button(ui.next_auto_id());
+        }
         if primary(ui, Icon::Plus, "새 대화")
             .on_hover_text("⌘N")
             .clicked()
@@ -1020,6 +1024,13 @@ fn control_project(ui: &mut Ui, name: &str, active: bool) -> egui::Response {
 }
 
 impl eframe::App for App {
+    #[cfg(feature = "smoke")]
+    fn raw_input_hook(&mut self, _ctx: &Context, input: &mut egui::RawInput) {
+        if let Some(smoke) = &mut self.smoke {
+            smoke.raw_input(input);
+        }
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.remember();
     }

@@ -5,10 +5,14 @@ set -eu
 cd "$(dirname "$0")/.."
 command -v node >/dev/null
 command -v git >/dev/null
-cargo build --workspace --features smoke --locked
+case "$#:${1:-}" in
+    0:) prefix=desktop-smoke; cargo build --workspace --features smoke --locked ;;
+    1:--widget-input) prefix=desktop-input; cargo build --locked -p t3-code --bins --features smoke ;;
+    *) echo 'Usage: scripts/smoke-native [--widget-input]' >&2; exit 2 ;;
+esac
 out=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd -P)
 mkdir -p target
-trial=$(mktemp -d "$PWD/target/desktop-smoke.XXXXXX")
+trial=$(mktemp -d "$PWD/target/$prefix.XXXXXX")
 project="$trial/Sample Project"
 home="$trial/home"
 bin="$trial/bin"
@@ -21,7 +25,9 @@ git -C "$project" -c core.hooksPath=/dev/null -c commit.gpgSign=false \
     -c user.name=Tester -c user.email=user@example.invalid commit -qm first
 printf '데이터 검증을 진행합니다.\n' >> "$project/README.md"
 printf 'fn main() {}\n' > "$project/src/main.rs"
-git -C "$project" remote add origin https://github.com/sample/test.git
+if [ "$prefix" = desktop-smoke ]; then
+    git -C "$project" remote add origin https://github.com/sample/test.git
+fi
 touch "$bin/fixture-device"
 for tool in xcrun adb emulator agent-device expo-device-hub; do
     cp server/tests/device-peer.mjs "$bin/$tool"
@@ -35,7 +41,10 @@ node -e 'console.log(JSON.stringify({type:"session_meta",payload:{cwd:require("n
     "$project" > "$home/.codex/sessions/2026/12/12/rollout-demo.jsonl"
 # Optional synthetic speech fixture. Never record from an actual microphone.
 set --
-if [ -n "${T3_TEST_VOICE_CACHE:-}" ]; then
+if [ "$prefix" = desktop-input ]; then
+    set -- T3_SMOKE_WIDGETS=1
+    git -C "$project" status --porcelain --untracked-files=all > "$trial/before"
+elif [ -n "${T3_TEST_VOICE_CACHE:-}" ]; then
     test -s "$T3_TEST_VOICE_CACHE/phrase.raw"
     set -- "T3_VOICE_CACHE=$T3_TEST_VOICE_CACHE"
 fi
@@ -46,6 +55,21 @@ env -i HOME="$home" SHELL=/bin/sh PATH="$bin:$PATH" LANG="${LANG:-en_US.UTF-8}" 
     CODEX_HOME="$home/.codex" CLAUDE_CONFIG_DIR="$home/.claude" \
     T3_TEST_FORGE=1 T3_TEST_PROVIDER="$bin" T3_TEST_DEVICES="$bin" "$@" \
     "$out/t3-code" "$project" --base-dir "$trial/state" --smoke "$trial/out"
+if [ "$prefix" = desktop-input ]; then
+    for file in 01-home.png 02-new.png 03-draft.png 04-reply.png input.json; do
+        test -s "$trial/out/$file"
+    done
+    # The peer marks every attempted turn, including one from a second process.
+    set -- "$bin"/widget-turn-*
+    test "$#" -eq 1
+    test -d "$1"
+    git -C "$project" status --porcelain --untracked-files=all > "$trial/after"
+    cmp "$trial/before" "$trial/after"
+    printf '# 개발 노트\n데이터 검증을 진행합니다.\n' | cmp - "$project/README.md"
+    printf 'fn main() {}\n' | cmp - "$project/src/main.rs"
+    echo 'Verified one new desktop conversation and one offline widget turn'
+    exit 0
+fi
 for file in chat approval settings workflow handoff browser device guest voice thread_later; do
     test -s "$trial/out/$file.png"
 done

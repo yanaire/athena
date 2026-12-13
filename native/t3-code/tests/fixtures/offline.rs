@@ -20,6 +20,9 @@ fn main() {
         _ => {}
     }
     assert_eq!(std::env::args().nth(1).as_deref(), Some("app-server"));
+    if std::env::var_os("T3_SMOKE_WIDGETS").is_some() {
+        return widget_turn();
+    }
     let mut approved = false;
     let mut endpoint = Value::Null;
     for line in io::stdin().lock().lines() {
@@ -117,6 +120,46 @@ fn main() {
         }
     }
     assert!(approved);
+}
+
+// Deliberately separate from the tool/approval fixtures: reject any other
+// method, extra turn, attachment, session resume or request for write access.
+fn widget_turn() {
+    let mut input = io::stdin().lock().lines();
+    let mut receive = |method: &str| {
+        let frame: Value = serde_json::from_str(&input.next().unwrap().unwrap()).unwrap();
+        assert_eq!(frame["method"], method);
+        frame
+    };
+    let init = receive("initialize");
+    send(json!({"id":init["id"],"result":{"userAgent":"offline"}}));
+    receive("initialized");
+    let start = receive("thread/start");
+    assert_eq!(start["params"]["sandbox"], "read-only");
+    assert_eq!(start["params"]["approvalPolicy"], "untrusted");
+    send(json!({"id":start["id"],"result":{"thread":{"id":"isolated"}}}));
+    let turn = receive("turn/start");
+    let root = std::path::PathBuf::from(std::env::var_os("T3_TEST_PROVIDER").unwrap());
+    std::fs::create_dir(root.join(format!("widget-turn-{}", uuid::Uuid::new_v4()))).unwrap();
+    let params = &turn["params"];
+    assert_eq!(params["threadId"], "isolated");
+    assert_eq!(params["sandboxPolicy"]["type"], "readOnly");
+    assert_eq!(params["approvalPolicy"], "untrusted");
+    assert_eq!(
+        params["input"],
+        json!([{"type":"text","text":"로컬 예시로 한 문장만 답해 주세요.","text_elements":[]}])
+    );
+    send(json!({"id":turn["id"],"result":{"turn":{"id":"local-1","status":"inProgress"}}}));
+    let text = "이 답변은 오프라인 예시입니다.";
+    send(json!({"method":"item/agentMessage/delta","params":{"threadId":"isolated","delta":text}}));
+    send(
+        json!({"method":"item/completed","params":{"threadId":"isolated","item":{"type":"agentMessage","id":"local-answer","text":text}}}),
+    );
+    complete();
+    assert!(
+        input.next().is_none(),
+        "unexpected request after offline widget turn"
+    );
 }
 
 fn complete() {

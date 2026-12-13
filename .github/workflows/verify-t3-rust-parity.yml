@@ -134,6 +134,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Drive chat widgets with Korean input and the offline provider
+        id: desktop_widget_input
+        if: ${{ !cancelled() }}
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          GIT_ALLOW_PROTOCOL: file
+          GIT_TERMINAL_PROMPT: '0'
+        run: scripts/smoke-native --widget-input
+      - name: Collect verified desktop input evidence
+        if: ${{ !cancelled() && steps.desktop_widget_input.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          set -- target/desktop-input.*/out/input.json
+          test "$#" -eq 1 && test -s "$1"
+          src=$(dirname "$1")
+          mkdir -p target/desktop-input-artifact
+          for file in 01-home.png 02-new.png 03-draft.png 04-reply.png input.json; do
+            test -s "$src/$file"
+            cp "$src/$file" target/desktop-input-artifact/
+          done
+          printf '%s\n' "$GITHUB_SHA" > target/desktop-input-artifact/commit.txt
+      - name: Upload verified desktop input evidence
+        if: ${{ !cancelled() && steps.desktop_widget_input.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-desktop-widget-input-macos
+          path: native/t3-code/target/desktop-input-artifact/
+          if-no-files-found: error
+          retention-days: 14
+
   ios-simulator-fixture:
     name: Launch and navigate the offline iOS Simulator fixture
     runs-on: macos-15

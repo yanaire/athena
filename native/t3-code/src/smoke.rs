@@ -7,7 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod widgets;
+
 pub struct Smoke {
+    widgets: Option<widgets::Walk>,
     out: PathBuf,
     stage: usize,
     frames: usize,
@@ -36,6 +39,10 @@ impl App {
                     == Some(path)
         });
         self.smoke = out.map(|out| Smoke {
+            widgets: std::env::var_os("T3_SMOKE_WIDGETS").map(|_| {
+                assert!(offline, "widget input requires the isolated fixture binary");
+                widgets::Walk::default()
+            }),
             out,
             stage: 0,
             frames: 0,
@@ -49,8 +56,27 @@ impl App {
 }
 
 impl Smoke {
+    pub(crate) fn observe_new_button(&mut self, id: egui::Id) {
+        if let Some(walk) = &mut self.widgets {
+            walk.button = Some(id);
+        }
+    }
+
+    pub(crate) fn raw_input(&mut self, input: &mut egui::RawInput) {
+        if let Some(walk) = &mut self.widgets {
+            walk.raw_input(input);
+        }
+    }
+
     pub fn tick(&mut self, app: &mut App, ctx: &Context) {
         ctx.request_repaint_after(Duration::from_millis(60));
+        if let Some(walk) = &mut self.widgets {
+            if let Err(e) = walk.tick(app, ctx, &self.out, self.start.elapsed()) {
+                eprintln!("Desktop widget input failed at {:?}: {e}", walk.stage);
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            return;
+        }
         if self.start.elapsed() > Duration::from_secs(150) {
             eprintln!("Timed out at native test stage {}", self.stage);
             ctx.send_viewport_cmd(ViewportCommand::Close);
