@@ -251,6 +251,39 @@ fn pin(p: &egui::Painter, center: egui::Pos2) {
     p.line_segment([at(0., 1.5), at(0., 5.)], pen);
 }
 
+// Passive overlay in the existing 20pt time/status slot. An ellipsized
+// shortcut can advertise the wrong key; keep the ordinary text instead.
+fn keycap(p: &egui::Painter, slot: Rect, key: egui::KeyboardShortcut) -> Option<f32> {
+    let font = crate::theme::heading::font(p, 12., true);
+    let mac = cfg!(target_os = "macos");
+    let supported = |s: &str| p.ctx().fonts_mut(|f| f.has_glyphs(&font, s));
+    // egui's global fallback checks all Mac symbols. A font may support
+    // the actual Cmd+digit chord without supporting Option or Control.
+    let symbols = mac.then(|| key.format(&egui::ModifierNames::SYMBOLS, true));
+    let label = if let Some(symbols) = symbols.filter(|s| supported(s)) {
+        symbols
+    } else {
+        let fallback = key.format(&egui::ModifierNames::NAMES, mac);
+        if !supported(&fallback) {
+            return None;
+        }
+        fallback
+    };
+    let galley = p.layout_no_wrap(label, font, muted());
+    let width = (galley.size().x + 8.).max(20.);
+    if width > slot.width() || galley.size().y > slot.height() {
+        return None;
+    }
+    let rect = Rect::from_min_max(pos2(slot.right() - width, slot.top()), slot.max);
+    if !p.clip_rect().contains_rect(rect) {
+        return None;
+    }
+    p.rect_filled(rect, 4, ink().gamma_multiply(0.07));
+    let text = Align2::CENTER_CENTER.anchor_size(rect.center(), galley.size());
+    p.with_clip_rect(rect).galley(text.min, galley, muted());
+    Some(rect.left())
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     active: bool,
@@ -258,6 +291,7 @@ pub(super) fn show(
     title: &str,
     row: &ThreadDecoration<'_>,
     card: &Details<'_>,
+    navigation: Option<&navigation::Frame>,
 ) -> Response {
     let footer = row.workers > 0
         || !card.links.is_empty()
@@ -325,7 +359,11 @@ pub(super) fn show(
     let slot = Rect::from_min_max(pos2(header.left() + 22., header.top()), header.max);
     let label = muted();
     let tone = if card.status { text_color() } else { label };
-    let left = line(&p, slot, &card.top, Face::Small(false), tone, true);
+    let left = navigation
+        .filter(|_| ui.is_enabled())
+        .and_then(|frame| frame.hint(ui.ctx()))
+        .and_then(|key| keycap(&p, slot, key))
+        .unwrap_or_else(|| line(&p, slot, &card.top, Face::Small(false), tone, true));
     header.max.x = left - 6.;
     if let Some(color) = row.dot {
         p.circle_filled(header.right_center() - vec2(3.5, 0.), 3.5, color);

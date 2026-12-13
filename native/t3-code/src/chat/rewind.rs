@@ -6,6 +6,7 @@ use crate::{
 };
 use serde::Deserialize;
 
+mod stash_badge;
 mod stash_row;
 use stash_row::Action;
 
@@ -179,11 +180,15 @@ impl App {
     }
 
     pub fn history_windows(&mut self, ctx: &egui::Context) {
+        let allow_action = self.prepare_stash_drawer(ctx);
         if self.stash_open {
             let mut visible = true;
             let mut choice = None;
             let mut delete = None;
-            let ready = self.stash_ready();
+            let ready = allow_action
+                && self.stash_ready()
+                && !self.awaiting_composer_reply()
+                && !self.commands.ime_active();
             egui::Window::new(tr("Stashed prompts", "보관한 메시지"))
                 .id(egui::Id::new("보관한 메시지"))
                 .collapsible(false)

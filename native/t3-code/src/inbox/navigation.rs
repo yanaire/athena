@@ -35,13 +35,64 @@ fn append(order: Id, t: &Value) -> Id {
     order.with((s(t, "environmentId"), s(t, "projectId"), s(t, "id")))
 }
 
+#[derive(Clone, Copy)]
+struct Hold {
+    mods: egui::Modifiers,
+    // After a synthetic paste or a blur, wait for an actual modifier
+    // change, even if the integration forgot to deliver key-up.
+    deadline: Option<f64>,
+}
+
+impl Hold {
+    fn read(ctx: &Context, old: Option<Self>) -> Option<Self> {
+        let (mods, now, reset) = ctx.input(|i| {
+            (
+                i.modifiers,
+                i.time,
+                !i.focused
+                    || i.events
+                        .iter()
+                        .any(|e| matches!(e, Event::Paste(_) | Event::WindowFocused(_))),
+            )
+        });
+        if mods.is_none() {
+            return None;
+        }
+        let deadline = if reset {
+            None
+        } else if let Some(previous) = old.filter(|h| h.mods == mods) {
+            previous.deadline
+        } else {
+            Some(now + 0.200)
+        };
+        if let Some(at) = deadline
+            && now < at
+        {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(at - now));
+        }
+        Some(Self { mods, deadline })
+    }
+}
+
 pub(super) struct Frame {
     pass: u64,
     visit: Id,
     order: Id,
+    hold: Option<Hold>,
+    hints: Vec<(Id, egui::KeyboardShortcut)>,
 }
 
 impl Frame {
+    pub(super) fn hint(&self, ctx: &Context) -> Option<egui::KeyboardShortcut> {
+        if self.hints.is_empty() || self.pass != ctx.cumulative_pass_nr() {
+            return None;
+        }
+        self.hints
+            .iter()
+            .find(|(prefix, _)| *prefix == self.order)
+            .map(|(_, key)| *key)
+    }
+
     pub(super) fn note(&mut self, row: &Value) {
         self.order = append(self.order, row);
     }
@@ -187,6 +238,52 @@ pub(super) fn leaving(row: &Value) -> bool {
 }
 
 impl App {
+    fn sidebar_hints(
+        &self,
+        ctx: &Context,
+        hold: Option<Hold>,
+    ) -> Vec<(Id, egui::KeyboardShortcut)> {
+        let mut hints = Vec::new();
+        let Some(Hold {
+            mods,
+            deadline: Some(at),
+        }) = hold
+        else {
+            return hints;
+        };
+        if ctx.input(|i| {
+            i.time < at
+                || i.pointer.any_down()
+                || !i.raw.dropped_files.is_empty()
+                || i.events.iter().any(|e| {
+                    !matches!(
+                        e,
+                        Event::Key { pressed: false, .. }
+                            | Event::PointerMoved(_)
+                            | Event::MouseMoved(_)
+                    )
+                })
+        }) || self.thread_navigation_blocked()
+        {
+            return hints;
+        }
+        let Some(keys) = self.thread_jump_keys(ctx, mods) else {
+            return hints;
+        };
+        // Bind each label to the same prefix checksum as Frame::note. Hidden
+        // rows never count; an unavailable slot never lends its key to a sibling.
+        let mut prefix = Id::NULL;
+        for (row, key) in self.advance_rows(clock()).into_iter().zip(keys) {
+            prefix = append(prefix, row);
+            if let Some(key) = key
+                && self.validated_destination(row).is_some()
+            {
+                hints.push((prefix, key));
+            }
+        }
+        hints
+    }
+
     pub(crate) fn begin_thread_navigation(&mut self, ctx: &Context) -> Option<Id> {
         let pass = ctx.cumulative_pass_nr();
         // A checkout can be replaced while its project id is retained.
@@ -212,7 +309,24 @@ impl App {
             // With the rail hidden there is no painted order to check.
             self.hidden.then(|| self.shell["snapshotSequence"].as_u64()),
         ));
+        let prior = self
+            .inbox
+            .navigation
+            .as_ref()
+            .filter(|old| old.pass.checked_add(1) == Some(pass) && old.visit == visit);
+        let hold = if self.hidden
+            || self.archived
+            || !self.query.trim().is_empty()
+            || self.settings.prefs.compact
+        {
+            None
+        } else {
+            Hold::read(ctx, prior.and_then(|old| old.hold))
+        };
+        let hints = self.sidebar_hints(ctx, hold);
         let old = self.inbox.navigation.replace(Frame {
+            hold,
+            hints,
             pass,
             visit,
             order: Id::NULL,

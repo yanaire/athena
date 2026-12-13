@@ -16,8 +16,9 @@ pub(super) struct Search {
     painted: bool,
     pointer: Option<egui::Pos2>,
     moved: bool,
-    project_ready: bool,
-    press: Option<(Id, egui::Rect)>,
+    ready: bool,
+    checkouts: std::collections::HashSet<Id>,
+    press: Option<(Id, egui::Rect, egui::PointerButton)>,
 }
 
 fn key(row: &Value) -> Id {
@@ -28,7 +29,7 @@ impl Search {
     pub(super) fn visit_changed(&mut self) {
         self.field = None;
         self.shown = None;
-        self.project_ready = false;
+        self.ready = false;
         self.press = None;
     }
 
@@ -134,6 +135,7 @@ impl App {
         self.inbox.search = Search {
             source: serial.map(|n| (self.search_scope(), n)),
             field: self.inbox.search.field,
+            checkouts: std::mem::take(&mut self.inbox.search.checkouts),
             ..Default::default()
         };
     }
@@ -194,21 +196,75 @@ impl App {
         Some(k)
     }
 
+    // Return true when the live search owns the list, including its
+    // loading / empty state. The user's ordinary folder choices stay intact.
     pub(crate) fn search_results(
         &mut self,
+        ui: &mut Ui,
         field: &Response,
-        leading: &[Value],
-        visible: &[&Value],
-        trailing: &[Value],
+        query: &str,
         press: Option<Key>,
-    ) {
-        if self.archived || self.hidden || self.query.trim().is_empty() {
+    ) -> bool {
+        if self.archived || self.hidden || query.is_empty() {
             self.inbox.search = Search::default();
-            return;
+            return !self.archived && !query.is_empty();
         }
+        let scope = self.search_scope();
+        if field.changed() {
+            self.inbox.search.checkouts = projects::checkouts(&self.shell);
+        }
+        let list = if self.live_search_reply()
+            && !self.pending_sync
+            && self.settings.thread_snapshot_ready()
+            && self.jobs.provider_catalog_ready(self.jobs.provider_clock())
+        {
+            projects::ranked(
+                &self.shell,
+                &self.results,
+                &self.config,
+                query,
+                &self.inbox.search.checkouts,
+            )
+        } else {
+            Vec::new()
+        };
+        let selected = self.update_search(field, &list, press, scope);
+        if list.is_empty() {
+            crate::theme::caption(
+                ui,
+                crate::locale::tr("No threads found", "표시할 대화가 없습니다."),
+            );
+            return true;
+        }
+        // Use one order for paint and activation. Never open during layout:
+        // a focus change or a second response must not cause a second switch.
+        let mut choice = selected.map(|index| (index, false));
+        for (i, hit) in list.iter().enumerate() {
+            if let Some(pointer) = self.search_hit(ui, hit) {
+                if choice.is_some() {
+                    self.inbox.search.ready = false;
+                }
+                choice = Some((i, pointer));
+            }
+        }
+        if let Some((i, pointer)) = choice
+            && self.open_search_row(ui.ctx(), &list[i])
+            && pointer
+        {
+            self.skip_clicked_reveal();
+        }
+        true
+    }
+
+    fn update_search(
+        &mut self,
+        field: &Response,
+        list: &[projects::Hit],
+        press: Option<Key>,
+        scope: Id,
+    ) -> Option<usize> {
         let pass = field.ctx.cumulative_pass_nr();
-        let current = self.live_search_reply();
-        let can_open = !(leading.is_empty() && trailing.is_empty())
+        let can_open = !list.is_empty()
             && !self.search_covered(&field.ctx)
             && !self.thread_navigation_blocked()
             && self.jobs.current_revision() == self.shell["snapshotSequence"].as_u64()
@@ -217,67 +273,46 @@ impl App {
             && field.ctx.input(|i| {
                 i.raw.dropped_files.is_empty() && i.raw_scroll_delta == egui::Vec2::ZERO
             });
-        let scope = self.search_scope();
         let state = &mut self.inbox.search;
         let continuous = state
             .field
             .replace((field.id, pass))
             .is_some_and(|(id, last)| id == field.id && last.checked_add(1) == Some(pass));
         let previous = state.shown.take();
-        state.project_ready = false;
-        if state.source.is_none_or(|(owner, _)| owner != scope) {
+        state.ready = false;
+        if state.source.is_some_and(|(owner, _)| owner != scope) {
             state.source = None;
-            return;
         }
-        if !current {
-            return;
-        }
-        // Search expands every group, but project order can differ from hit order.
-        let projects = rows(&self.shell, "projects");
-        let grouped: Vec<_>;
-        let server = if self.settings.prefs.grouped {
-            grouped = projects
-                .iter()
-                .flat_map(|p| {
-                    visible
-                        .iter()
-                        .copied()
-                        .filter(move |t| t["projectId"] == p["id"])
-                })
-                .collect();
-            &grouped[..]
-        } else {
-            visible
-        };
-        let list = leading
-            .iter()
-            .chain(server.iter().copied())
-            .chain(trailing)
-            .collect::<Vec<_>>();
         if list.is_empty() {
+            state.press = None;
             state.active = None;
-            return;
+            return None;
         }
-        let roots = projects.iter().fold(Id::NULL, |id, p| {
-            id.with((
-                s(p, "id"),
-                s(p, "workspaceRoot"),
-                s(p, "title"),
-                s(p, "createdAt"),
-            ))
-        });
         let stamp = Id::new((
             state.source,
-            (roots, leading.len(), trailing.len(), crate::locale::is_ko()),
+            rows(&self.shell, "projects")
+                .iter()
+                .fold(Id::NULL, |id, p| {
+                    id.with((
+                        s(p, "id"),
+                        s(p, "workspaceRoot"),
+                        s(p, "createdAt"),
+                        s(p, "title"),
+                    ))
+                }),
+            crate::locale::is_ko(),
             self.generation,
             &self.project,
             &self.thread,
             &self.shell["snapshotSequence"],
             self.settings.prefs.grouped,
             self.settings.prefs.compact,
-            list.iter().fold(Id::NULL, |id, t| {
+            list.iter().fold(Id::NULL, |id, hit| {
+                let t = &hit.row;
                 id.with((
                     key(t),
+                    hit.local,
+                    hit.receipt_changed,
                     s(t, "title"),
                     s(t, "updatedAt"),
                     s(t, "createdAt"),
@@ -287,12 +322,12 @@ impl App {
             }),
         ));
         state.shown = Some(stamp);
-        state.project_ready = can_open
+        state.ready = can_open
             && continuous
             && previous == Some(stamp)
             && field.enabled()
             && !field.changed();
-        if !state.project_ready {
+        if !state.ready {
             state.press = None;
         }
         state.painted = false;
@@ -302,9 +337,14 @@ impl App {
                 i.focused && !i.pointer.any_down() && state.pointer != pos && pos.is_some();
             state.pointer = pos;
         });
-        let stable =
-            previous == Some(stamp) && field.has_focus() && field.enabled() && !field.changed();
-        let current = list.iter().position(|t| Some(key(t)) == state.active);
+        let stable = continuous
+            && previous == Some(stamp)
+            && field.has_focus()
+            && field.enabled()
+            && !field.changed();
+        let current = list
+            .iter()
+            .position(|hit| Some(key(&hit.row)) == state.active);
         let index = current.unwrap_or(0);
         let next = match press.filter(|_| stable) {
             Some(Key::ArrowDown) => (index + 1) % list.len(),
@@ -312,35 +352,58 @@ impl App {
             _ => index,
         };
         state.scroll = current != Some(next) || previous.is_none();
-        let row = list[next];
-        state.active = Some(key(row));
-        if stable && current.is_some() && press == Some(Key::Enter) {
-            self.open_search_row(
-                &field.ctx,
-                row,
-                next < leading.len() || next >= leading.len() + server.len(),
-            );
-        }
+        state.active = Some(key(&list[next].row));
+        (stable && current.is_some() && press == Some(Key::Enter)).then_some(next)
     }
 
-    fn open_search_row(&mut self, ctx: &Context, row: &Value, local: bool) -> bool {
+    fn search_hit(&mut self, ui: &mut Ui, hit: &projects::Hit) -> Option<bool> {
+        let row = &hit.row;
+        // Scope server rows away from the ordinary list as well: closing a
+        // query during a held press must not activate a reused row id.
+        let id = (
+            if hit.local {
+                "sidebar-project-hit"
+            } else {
+                "sidebar-server-hit"
+            },
+            self.inbox.search.source,
+            self.generation,
+            key(row),
+        );
+        let r = ui
+            .push_id(id, |ui| self.paint_list_row(ui, row, false))
+            .inner;
+        if hit.receipt_changed {
+            return None;
+        }
+        let activate = self.inbox.search.activate_hit(&r);
+        if !hit.local && (!r.secondary_clicked() || activate) {
+            if r.secondary_clicked() {
+                self.open_inbox_menu(ui.ctx(), row);
+            }
+            r.context_menu(|ui| self.inbox_menu(ui, row, true));
+        }
+        (activate && r.clicked()).then(|| r.clicked_by(egui::PointerButton::Primary))
+    }
+
+    fn open_search_row(&mut self, ctx: &Context, hit: &projects::Hit) -> bool {
+        let row = &hit.row;
         let thread = s(row, "id");
-        let verified = if local {
-            self.inbox.search.project_ready
-                && self.live_search_reply()
-                && self.jobs.current_revision() == self.shell["snapshotSequence"].as_u64()
-                && !rows(&self.results, "threads")
-                    .iter()
-                    .any(|r| r["id"] == thread)
+        let verified = if hit.local {
+            !rows(&self.results, "threads")
+                .iter()
+                .any(|r| r["id"] == thread)
         } else {
             super::menu::unique(&self.results, thread) == Some(row)
         };
         if verified
+            && !hit.receipt_changed
+            && self.inbox.search.ready
+            && self.live_search_reply()
+            && self.jobs.current_revision() == self.shell["snapshotSequence"].as_u64()
             && !self.thread_navigation_blocked()
-            && !self.settings.visible
             && self.settings.thread_snapshot_ready()
-            && !egui::Popup::is_any_open(ctx)
-            && ctx.memory(|m| m.top_modal_layer().is_none())
+            && !self.search_covered(ctx)
             && row["id"] != self.thread
             && super::menu::unique(&self.shell, thread) == Some(row)
             && let Some((project, thread)) = self.validated_destination(row)
@@ -349,6 +412,27 @@ impl App {
             return true;
         }
         false
+    }
+}
+
+impl Search {
+    fn activate_hit(&mut self, r: &Response) -> bool {
+        use egui::PointerButton::{Primary, Secondary};
+        if !self.ready || !r.enabled() {
+            return false;
+        }
+        for button in [Primary, Secondary] {
+            let token = (r.id, r.interact_rect, button);
+            if r.ctx.input(|i| i.pointer.button_pressed(button))
+                && (r.clicked_by(button) || r.is_pointer_button_down_on())
+            {
+                self.press = Some(token);
+            }
+            if r.clicked_by(button) {
+                return self.press.take() == Some(token) && super::row_release_is_valid(r);
+            }
+        }
+        r.clicked() && !r.secondary_clicked() && r.interact_pointer_pos().is_none()
     }
 }
 

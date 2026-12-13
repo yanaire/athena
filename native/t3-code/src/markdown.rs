@@ -264,7 +264,7 @@ fn wrap_button(ui: &mut Ui, copy: egui::Rect, owner: egui::Id, wrapped: bool) ->
         .on_hover_text(label)
 }
 
-fn code_gesture(input: &egui::InputState) -> bool {
+pub(crate) fn code_gesture(input: &egui::InputState) -> bool {
     use egui::{Event, Key, PointerButton};
     let (mut down, mut up, mut keys, mut spaces) = (0, 0, 0, 0);
     let mut space = false;

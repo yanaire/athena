@@ -897,18 +897,6 @@ impl App {
             .sidebar_query(self.archived, &self.query)
             .to_lowercase();
         let searching = !query.is_empty();
-        // Global search intentionally excludes archived conversations.
-        let (threads, (leading, trailing)) = if self.archived || !searching {
-            (rows(&self.shell, "threads").to_vec(), Default::default())
-        } else if self.live_search_reply() {
-            (
-                rows(&self.results, "threads").to_vec(),
-                self.project_search_rows(&query),
-            )
-        } else {
-            (Vec::new(), Default::default())
-        };
-        let projects = rows(&self.shell, "projects").to_vec();
         let now = chrono::Utc::now().timestamp_millis();
         let preview = self.folder_preview(now);
         // In the unfiltered list the 32pt header scrolls with its rows.
@@ -922,6 +910,12 @@ impl App {
             .max_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                self.prepare_sidebar_reveal(ui.ctx());
+                if self.search_results(ui, &controls.search, &query, key) {
+                    return;
+                }
+                let threads = rows(&self.shell, "threads").to_vec();
+                let projects = rows(&self.shell, "projects").to_vec();
                 let env = s(&self.config["environment"], "environmentId");
                 let (mut visible, pin_count) =
                     self.inbox
@@ -929,14 +923,7 @@ impl App {
                 let mut shelf = self
                     .inbox
                     .take_settled(&mut visible, &self.shell, env, preview);
-                self.prepare_sidebar_reveal(ui.ctx());
-                self.search_results(&controls.search, &leading, &visible, &trailing, key);
-                self.show_project_hits(ui, &leading);
-                if leading.is_empty()
-                    && trailing.is_empty()
-                    && visible.is_empty()
-                    && shelf.as_ref().is_none_or(|s| s.is_empty())
-                {
+                if visible.is_empty() && shelf.as_ref().is_none_or(|s| s.is_empty()) {
                     caption(
                         ui,
                         crate::locale::tr("No threads found", "표시할 대화가 없습니다."),
@@ -953,7 +940,6 @@ impl App {
                     for t in visible {
                         self.inbox_row(ui, t);
                     }
-                    self.show_project_hits(ui, &trailing);
                     self.show_settled(ui, shelf);
                     return;
                 }
@@ -1069,7 +1055,6 @@ impl App {
                     self.show_folder(ui, folder);
                     ui.add_space(12.);
                 }
-                self.show_project_hits(ui, &trailing);
                 self.show_settled(ui, shelf);
             });
         if preview.is_none() {

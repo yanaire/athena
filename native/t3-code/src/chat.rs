@@ -307,6 +307,9 @@ impl App {
         }
         let mut space = rect;
         space.set_bottom(top - 10.);
+        if intro.is_none() && !moved && actual <= height + 0.5 {
+            self.stash_shoulder(ui, &mut space);
+        }
         let mut area = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("messages")
@@ -465,7 +468,7 @@ impl App {
                         "system_notice"=>{caption(ui,s(item,"message"));}
                         "error"=>{ui.colored_label(error_color(),s(&item["failure"],"message"));}
                         "command_execution" if self.settings.prefs.show_tools=>{
-                            command_row::show(ui,item);
+                            command_row::show(ui,item,self);
                         }
                         "reasoning"|"command_execution"|"todo_list"|"file_change"|"proposed_plan"=>{
                             self.activity_row(ui,item,&mut opened,&mut use_plan,&mut recorded,mark);
@@ -694,6 +697,7 @@ impl App {
 
     pub(crate) fn can_send_draft(&self) -> bool {
         !self.composer_covered()
+            && !self.stash_open
             && (!self.draft.text.trim().is_empty() || !self.draft.attachments.is_empty())
             && self.sending.is_none()
             && !self.jobs.busy(Job::Mutate)
@@ -821,18 +825,25 @@ impl App {
             self.draft_attachments(ui);
             // The completion handlers also consider *last* frame's focus.
             // Do not consume any keys belonging to the settings editor.
-            let shortcut = !covered && {
-                self.commands
-                    .paths
-                    .before(ui.ctx(), input_id, &self.draft.text);
-                self.model_command_input(ui.ctx(), input_id);
-                self.composer_completion(ui, input_id, running);
-                take_send(
-                    ui.ctx(),
-                    input_id,
-                    self.settings.prefs.send_shortcut,
-                    &self.draft.text,
-                )
+            let shortcut = if !covered && self.stash_open {
+                // Background Enter must neither send nor choose a hidden row.
+                // Shift+Enter remains an ordinary editing gesture.
+                take_send(ui.ctx(), input_id, crate::settings::SendShortcut::Enter, "");
+                false
+            } else {
+                !covered && {
+                    self.commands
+                        .paths
+                        .before(ui.ctx(), input_id, &self.draft.text);
+                    self.model_command_input(ui.ctx(), input_id);
+                    self.composer_completion(ui, input_id, running);
+                    take_send(
+                        ui.ctx(),
+                        input_id,
+                        self.settings.prefs.send_shortcut,
+                        &self.draft.text,
+                    )
+                }
             };
             let mut output = egui::ScrollArea::vertical()
                 .max_height(137.)
@@ -863,6 +874,9 @@ impl App {
             }
             self.commands.composer_focus = response.has_focus();
             send = composer_layout::rail(self, ui, running, shortcut && response.has_focus());
+            if self.stash_open && response.changed() {
+                self.stash_open = false;
+            }
             if self.runtime == "full-access" {
                 ui.colored_label(
                     error_color(),

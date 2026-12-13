@@ -9,9 +9,11 @@ use crate::{
 use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
+mod alternate;
 mod binding_labels;
 mod favorites;
 pub(crate) mod find;
+mod jump_hints;
 mod keyboard;
 mod new_thread;
 mod organize;
@@ -870,7 +872,7 @@ impl App {
             return;
         }
         let previous_order = self.begin_thread_navigation(ctx);
-        let events = ctx.input(|i| {
+        let mut events = ctx.input(|i| {
             i.events
                 .iter()
                 .filter_map(|event| match event {
@@ -920,6 +922,7 @@ impl App {
         {
             return;
         }
+        alternate::guard(self, ctx, &mut events, requires_modifier, editable);
         for (key, mods, repeat) in events {
             let decision = self.shortcut_binding(key, mods, requires_modifier, editable);
             let binding = decision.active;

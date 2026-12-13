@@ -409,7 +409,15 @@ impl Inbox {
             description: &tip,
         };
         if let Some(card) = card {
-            card::show(ui, active, ic, title, &data, &card)
+            card::show(
+                ui,
+                active,
+                ic,
+                title,
+                &data,
+                &card,
+                self.navigation.as_ref(),
+            )
         } else {
             thread_row(ui, ic, title, active, Some(data))
         }

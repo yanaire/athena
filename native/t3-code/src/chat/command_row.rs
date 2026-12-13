@@ -1,6 +1,8 @@
 use super::*;
 use crate::locale::{message, tr};
 
+mod output;
+
 #[derive(Debug, PartialEq)]
 enum Failure {
     Reported,
@@ -63,7 +65,7 @@ fn header(ui: &Ui, label: &str, failed: bool) -> egui::WidgetText {
         .into()
 }
 
-pub(super) fn show(ui: &mut Ui, item: &Value) {
+pub(super) fn show(ui: &mut Ui, item: &Value, app: &App) {
     let input = s(item, "input");
     let label = if input.is_empty() {
         s(item, "title")
@@ -75,7 +77,7 @@ pub(super) fn show(ui: &mut Ui, item: &Value) {
         .id_salt(s(item, "id"))
         .show(ui, |ui| {
             ui.monospace(input);
-            ui.monospace(s(item, "output"));
+            output::show(ui, item, app);
             caption(ui, s(item, "status"));
             if let Some(Failure::Exit(exit)) = failed {
                 ui.colored_label(error_color(), message!("exit {exit}", "종료 코드 {exit}"));

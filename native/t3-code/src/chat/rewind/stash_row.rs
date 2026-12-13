@@ -31,6 +31,9 @@ pub(super) fn show(ui: &mut Ui, index: usize, draft: &Draft, ready: bool) -> Opt
         );
         let restore = ui.add_enabled(ready, egui::Button::new(tr("Restore", "복원")));
         let delete = ui.add_enabled(ready, egui::Button::new(tr("Delete", "삭제")));
+        if !ui.input(crate::markdown::code_gesture) {
+            return None;
+        }
         match (restore.clicked(), delete.clicked()) {
             (true, false) if ready => Some(Action::Restore),
             (false, true) if ready => Some(Action::Delete),

@@ -1,23 +1,35 @@
-//! Project + thread title matches are read-only suggestions from the live
-//! shell. Never merge them into the server result, its menu or a folder.
-use super::{App, Response, Ui, Value, rows, s};
-use crate::inbox::{chrome::paint::project_name, navigation, row_release_is_valid};
+//! One ranked list for drawing and navigation. A project match never
+//! becomes a server hit, even when a duplicate or stale reply is rejected.
+use super::{Value, rows, s};
+use crate::inbox::{chrome::paint::project_name, navigation};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
 use t3_server::awareness;
 
-fn suggestions<'a>(
+pub(super) struct Hit {
+    pub row: Value,
+    pub local: bool,
+    pub receipt_changed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Exact,
+    Title,
+    Project,
+    Message,
+}
+
+fn project_terms<'a>(
     shell: &'a Value,
-    results: &Value,
     config: &Value,
-    query: &str,
-) -> Vec<&'a Value> {
-    // This is a field match, not a replacement for literal message search.
-    // Leave quoted phrases and all server rows to their owner.
+    query: &'a str,
+) -> HashMap<&'a str, Vec<&'a str>> {
+    // Leave quoted phrases to literal message/title search.
     if query.is_empty() || query.contains('"') {
-        return Vec::new();
+        return HashMap::new();
     }
     let words: Vec<_> = query.split_whitespace().collect();
     let scratch = config["scratchWorkspaceRoot"]
@@ -45,113 +57,165 @@ fn suggestions<'a>(
             projects.insert(s(project, "id"), rest);
         }
     }
-    if projects.is_empty() {
+    projects
+}
+
+// A visit may update only the read watermark and open counters in the
+// shell (db/visits.rs). Keep the row in place, not its earlier authority.
+fn same_except_visit(old: &Value, now: &Value) -> bool {
+    let (Some(a), Some(b)) = (old.as_object(), now.as_object()) else {
+        return false;
+    };
+    a.keys()
+        .chain(b.keys())
+        .all(|k| matches!(k.as_str(), "opens" | "lastVisitedAt") || a.get(k) == b.get(k))
+}
+
+// Keep only opaque checkout identities for this query. A replacement
+// project with the same id cannot inherit a late hit from its predecessor.
+pub(super) fn checkouts(shell: &Value) -> HashSet<egui::Id> {
+    let mut roots = HashMap::new();
+    let mut ids = HashMap::new();
+    for project in rows(shell, "projects") {
+        let root = Path::new(s(project, "workspaceRoot"));
+        *roots.entry(root).or_insert(0usize) += 1;
+        *ids.entry(s(project, "id")).or_insert(0usize) += 1;
+    }
+    rows(shell, "projects")
+        .iter()
+        .filter(|p| {
+            let root = s(p, "workspaceRoot");
+            !root.trim().is_empty()
+                && roots.get(Path::new(root)) == Some(&1)
+                && ids.get(s(p, "id")) == Some(&1)
+                && p["deletedAt"].is_null()
+                && p["archivedAt"].is_null()
+        })
+        .map(checkout)
+        .collect()
+}
+
+fn checkout(p: &Value) -> egui::Id {
+    egui::Id::new((
+        s(p, "id"),
+        s(p, "workspaceRoot"),
+        s(p, "createdAt"),
+        p.get("environmentId"),
+    ))
+}
+
+pub(super) fn ranked(
+    shell: &Value,
+    results: &Value,
+    config: &Value,
+    query: &str,
+    issued: &HashSet<egui::Id>,
+) -> Vec<Hit> {
+    let env = s(&config["environment"], "environmentId");
+    if query.is_empty() || env.is_empty() || env.trim() != env {
         return Vec::new();
     }
-    let hits = rows(results, "threads");
-    let reserved: HashSet<_> = hits.iter().map(|row| s(row, "id")).collect();
+    let mut server = HashMap::new();
+    let mut slots = 50usize;
+    for (index, hit) in rows(results, "threads").iter().enumerate() {
+        let title = s(hit, "title").to_lowercase();
+        let rank = if title.trim() == query {
+            Rank::Exact
+        } else if title.contains(query) {
+            Rank::Title
+        } else {
+            Rank::Message
+        };
+        if rank != Rank::Message {
+            slots = slots.saturating_sub(1);
+        }
+        // Reserve even rejected ids: no fallback to a different local row.
+        server
+            .entry(s(hit, "id"))
+            .and_modify(|old| *old = None)
+            .or_insert(Some((hit, rank, index)));
+    }
+
+    let terms = project_terms(shell, config, query);
+    let current = checkouts(shell);
+    let allowed = rows(shell, "projects")
+        .iter()
+        .filter_map(|p| {
+            let key = checkout(p);
+            (current.contains(&key) && issued.contains(&key)).then_some(s(p, "id"))
+        })
+        .collect::<HashSet<_>>();
+    let matches = |row: &Value| {
+        let Some(rest) = terms.get(s(row, "projectId")) else {
+            return false;
+        };
+        let title = s(row, "title");
+        !title.trim().is_empty()
+            && (rest.is_empty() || {
+                let title = title.to_lowercase();
+                rest.iter().all(|word| title.contains(word))
+            })
+    };
     let mut candidates = rows(shell, "threads")
         .iter()
         .filter(|row| {
-            let Some(rest) = projects.get(s(row, "projectId")) else {
-                return false;
-            };
-            if reserved.contains(s(row, "id"))
-                || !awareness::listed(row)
+            if !awareness::listed(row)
                 || !row["delegatedFrom"].is_null()
                 || navigation::leaving(row)
-                || s(row, "title").trim().is_empty()
             {
                 return false;
             }
-            if rest.is_empty() {
-                return true;
+            match server.get(s(row, "id")) {
+                Some(Some((hit, _, _))) => hit == row || same_except_visit(hit, row),
+                Some(None) => false,
+                None => slots > 0 && matches(row),
             }
-            let title = s(row, "title").to_lowercase();
-            rest.iter().all(|word| title.contains(word))
         })
         .collect::<Vec<_>>();
-    navigation::take_scoped(
-        &mut candidates,
-        shell,
-        s(&config["environment"], "environmentId"),
-        |_| true,
-    )
-}
 
-impl App {
-    /// Navigation-only blocks before and after the server results, respectively.
-    pub(crate) fn project_search_rows(&self, query: &str) -> (Vec<Value>, Vec<Value>) {
-        if !self.settings.thread_snapshot_ready()
-            || !self.jobs.provider_catalog_ready(self.jobs.provider_clock())
-            || self.pending_sync
-        {
-            return Default::default();
-        }
-        let direct = rows(&self.results, "threads")
-            .iter()
-            .filter(|row| s(row, "title").to_lowercase().contains(query))
-            .count();
-        if direct >= 50 {
-            return Default::default();
-        }
-        let hits = suggestions(&self.shell, &self.results, &self.config, query)
-            .into_iter()
-            .take(50 - direct)
-            .cloned()
-            .collect();
-        // Keep a direct title hit ahead of contextual matches. With only
-        // message matches, show the metadata matches first. Preserve the
-        // existing server block and the user's grouping within it.
-        if direct > 0 {
-            (Vec::new(), hits)
-        } else {
-            (hits, Vec::new())
+    // take_scoped requires unique live thread, project and matching environment.
+    // The old grouped renderer also omitted rows with no project in the shell.
+    let scoped = navigation::take_scoped(&mut candidates, shell, env, |_| true);
+    // Retain the same local result budget. A server row matching both
+    // a project and message may rank higher but must not push a previously
+    // visible local result beyond the fifty-title limit.
+    let locals = scoped
+        .iter()
+        .filter(|t| !server.contains_key(s(t, "id")))
+        .take(slots)
+        .count();
+    let mut extra = slots - locals;
+    let mut list = Vec::new();
+    for (index, row) in scoped.into_iter().enumerate() {
+        let origin = server.get(s(row, "id")).copied().flatten();
+        let (rank, order) = match origin {
+            Some((_, rank @ (Rank::Exact | Rank::Title), i)) => (rank, i),
+            Some(_) if extra > 0 && matches(row) => {
+                extra -= 1;
+                (Rank::Project, index)
+            }
+            None if slots > 0 => {
+                slots -= 1;
+                (Rank::Project, index)
+            }
+            // Overflow metadata matches still keep their server message hit.
+            Some((_, _, i)) => (Rank::Message, i),
+            None => continue,
+        };
+        if allowed.contains(s(row, "projectId")) {
+            list.push((
+                rank,
+                order,
+                Hit {
+                    row: row.clone(),
+                    local: origin.is_none(),
+                    receipt_changed: origin.is_some_and(|(hit, _, _)| hit != row),
+                },
+            ));
         }
     }
-
-    pub(crate) fn show_project_hits(&mut self, ui: &mut Ui, hits: &[Value]) {
-        for row in hits {
-            self.project_search_row(ui, row);
-        }
-    }
-
-    fn project_search_row(&mut self, ui: &mut Ui, row: &Value) {
-        // A shell-only hit has a distinct widget identity even if that same
-        // thread later becomes a server hit. No group action or context menu.
-        let id = (
-            "sidebar-project-hit",
-            self.inbox.search.source,
-            self.generation,
-            super::key(row),
-        );
-        let r = ui
-            .push_id(id, |ui| self.paint_list_row(ui, row, false))
-            .inner;
-        if self.inbox.search.activate_project_hit(&r)
-            && self.open_search_row(ui.ctx(), row, true)
-            && r.clicked_by(egui::PointerButton::Primary)
-        {
-            self.skip_clicked_reveal();
-        }
-    }
-}
-
-impl super::Search {
-    fn activate_project_hit(&mut self, r: &Response) -> bool {
-        if !self.project_ready || !r.enabled() {
-            return false;
-        }
-        let button = egui::PointerButton::Primary;
-        let primary = r.clicked_by(button);
-        let token = (r.id, r.interact_rect);
-        if r.ctx.input(|i| i.pointer.button_pressed(button))
-            && (primary || r.is_pointer_button_down_on())
-        {
-            self.press = Some(token);
-        }
-        r.clicked() && row_release_is_valid(r) && (!primary || self.press.take() == Some(token))
-    }
+    list.sort_by_key(|(rank, index, _)| (*rank, *index));
+    list.into_iter().map(|(_, _, hit)| hit).collect()
 }
 
 #[cfg(test)]
@@ -176,9 +240,10 @@ mod tests {
         ]});
         let results = json!({"threads":[shell["threads"][4]]});
         let found = |query: &str| {
-            suggestions(&shell, &results, &config, query)
+            ranked(&shell, &results, &config, query, &checkouts(&shell))
                 .into_iter()
-                .map(|row| s(row, "id"))
+                .filter(|hit| hit.local)
+                .map(|hit| s(&hit.row, "id").to_owned())
                 .collect::<Vec<_>>()
         };
         assert_eq!(found("pi docs"), ["one", "two"]);
@@ -188,5 +253,41 @@ mod tests {
         assert!(found("\"pi docs\"").is_empty());
         assert!(found("").is_empty());
         assert_eq!(results["threads"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn title_and_project_precede_messages_without_reclassifying_a_server_hit() {
+        let config = json!({"environment":{"environmentId":"here"}});
+        let a = json!({"id":"a","projectId":"home","title":"Notes"});
+        let b = json!({"id":"b","projectId":"p","title":"Release review"});
+        let c = json!({"id":"c","projectId":"p","title":"Atlas 2"});
+        let d = json!({"id":"d","projectId":"p","title":"ATLAS"});
+        let e = json!({"id":"e","projectId":"p","title":"First plan"});
+        let mut shell = json!({"projects":[
+            {"id":"home","title":"Home","workspaceRoot":"/h"},
+            {"id":"p","title":"Atlas","workspaceRoot":"/p"}
+        ],"threads":[a,b,c,d,e]});
+        let results = json!({"threads":[a,b,c,d]});
+        let show = |shell: &Value| {
+            ranked(shell, &results, &config, "atlas", &checkouts(shell))
+                .into_iter()
+                .map(|hit| (s(&hit.row, "id").to_owned(), hit.local, hit.receipt_changed))
+                .collect::<Vec<_>>()
+        };
+        let mut expected = vec![
+            ("d".to_owned(), false, false),
+            ("c".to_owned(), false, false),
+            ("b".to_owned(), false, false),
+            ("e".to_owned(), true, false),
+            ("a".to_owned(), false, false),
+        ];
+        assert_eq!(show(&shell), expected);
+        shell["threads"][3]["lastVisitedAt"] = json!("now");
+        expected[0].2 = true;
+        assert_eq!(show(&shell), expected);
+        shell["threads"][3]["runtimeMode"] = json!("other");
+        assert_eq!(show(&shell), expected[1..]);
+        shell["projects"][1]["workspaceRoot"] = json!("/h");
+        assert!(show(&shell).is_empty());
     }
 }

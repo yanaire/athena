@@ -12,6 +12,10 @@ pub struct Queue {
 }
 
 impl Queue {
+    pub(crate) fn targets_active(&self) -> bool {
+        self.dispatch.is_some()
+    }
+
     pub(crate) fn has_local_input(&self) -> bool {
         // Close clears the run id. An emptied editor still owns an edit.
         self.fresh
