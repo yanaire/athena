@@ -104,7 +104,7 @@ impl App {
         )))
     }
 
-    fn edit_visit(&self) -> Option<Id> {
+    pub(crate) fn edit_visit(&self) -> Option<Id> {
         if self.pending_sync
             || self.sending.is_some()
             || self.voice.busy()
@@ -148,6 +148,7 @@ impl App {
     }
 
     pub(crate) fn observe_draft_editor(&mut self, r: &Response) {
+        self.observe_mention_editor(r);
         if !r.changed() {
             // History replaces the text before TextEdit sees the key.
             if self.inbox.marks.edit.is_some() && r.has_focus() && r.ctx.input(|i| i.raw.events.iter().any(|e| matches!(e,

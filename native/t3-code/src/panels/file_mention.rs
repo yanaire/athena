@@ -1,6 +1,6 @@
-//! File Browser > Copy mention is a local reference, never a file read,
-//! upload, absolute path, or edit. The immutable listing owns its rows.
-//! Keep only the index while the popup is open; recheck at frame end.
+//! File Browser row actions use only local references. The immutable
+//! listing owns its rows. Recheck the selected index at frame end, and
+//! never open a file, upload or send as a side effect of either action.
 use super::{
     App,
     file_copy::{Gesture, gesture},
@@ -15,10 +15,51 @@ pub(super) struct Menu {
     popup: Id,
     at: Pos2,
     pass: u64,
+    copy: Choice,
+    add: Option<Insertion>,
+    pending: Option<(Context, Option<Action>)>,
+}
+
+struct Insertion {
+    // Only an owner and a live editor ID. No draft fingerprint or text.
+    target: (Id, Id),
+    seen: Option<u64>,
+    button: Choice,
+}
+enum Action {
+    Copy,
+    Add,
+}
+
+#[derive(Default)]
+struct Choice {
     prior: Option<(Id, Rect)>,
     focused: bool,
     held: bool,
-    pending: Option<(Context, bool)>,
+}
+impl Choice {
+    fn show(&mut self, ui: &mut Ui, label: &str, initial: bool) -> bool {
+        let ctx = ui.ctx().clone();
+        let r = ui.button(label);
+        // The popup's initial sizing pass is not a visible action.
+        let visible = r.enabled() && ui.is_visible() && ui.clip_rect().contains_rect(r.rect);
+        if initial && self.prior.is_none() && visible {
+            r.request_focus();
+        }
+        let same = visible && self.prior == Some((r.id, r.rect));
+        let action = gesture(&ctx, r.rect, self.held);
+        let activate = same
+            && match action {
+                Some(Gesture::Release) => r.clicked_by(PointerButton::Primary),
+                Some(Gesture::Key) => self.focused && r.has_focus() && r.clicked(),
+                _ => false,
+            };
+        self.prior = visible.then_some((r.id, r.rect));
+        self.held = same && action == Some(Gesture::Hold) && r.is_pointer_button_down_on();
+        self.focused = r.has_focus();
+
+        activate
+    }
 }
 
 // A right click may open a menu, never issue the clipboard command.
@@ -86,6 +127,35 @@ impl App {
         })
     }
 
+    fn empty_mention_target(&self, ctx: &Context) -> Option<(Id, Id)> {
+        if !self.draft.text.is_empty()
+            || !self.draft.attachments.is_empty()
+            || self.jobs.busy(super::Job::Attachment)
+            || self.jobs.busy(super::Job::Mutate)
+        {
+            return None;
+        }
+        let owner = self.edit_visit()?;
+        let id = crate::commands::composer_id(&self.thread);
+        let field = ctx.read_response(id)?;
+        (field.enabled() && field.interact_rect.is_positive()).then_some((owner, id))
+    }
+
+    // The side panel draws before the composer. A previous response in
+    // egui memory is not evidence that this editor was still on screen.
+    pub(crate) fn observe_mention_editor(&mut self, r: &Response) {
+        if let Some(menu) = &mut self.tools.file_mention
+            && let Some(add) = &mut menu.add
+            && menu.pass == r.ctx.cumulative_pass_nr()
+            && r.id == add.target.1
+            && r.enabled()
+            && r.interact_rect.is_positive()
+            && !r.changed()
+        {
+            add.seen = Some(menu.pass);
+        }
+    }
+
     fn mention_scope(&self, ctx: &Context, popup: Option<Id>) -> Option<Id> {
         if !self.owns_file_rows()
             || self.tools.opening.is_some()
@@ -116,9 +186,12 @@ impl App {
                 at,
                 popup,
                 pass,
-                prior: None,
-                focused: false,
-                held: false,
+                copy: Choice::default(),
+                add: self.empty_mention_target(ctx).map(|target| Insertion {
+                    target,
+                    seen: None,
+                    button: Choice::default(),
+                }),
                 pending: None,
             });
         }
@@ -136,31 +209,25 @@ impl App {
         }
 
         let m = self.tools.file_mention.as_mut().unwrap();
-        let opening = m.prior.is_none();
         m.pass = pass;
         Popup::new(m.popup, ctx.clone(), m.at, ui.layer_id())
             .open_memory(None)
             .show(|ui| {
-                let r = ui.button(crate::locale::tr("Copy mention", "멘션 복사"));
-                // The popup's initial sizing pass is not a visible action.
-                let visible =
-                    r.enabled() && ui.is_visible() && ui.clip_rect().contains_rect(r.rect);
-                if opening && visible {
-                    r.request_focus();
-                }
-                let same = visible && m.prior == Some((r.id, r.rect));
-                let action = gesture(ctx, r.rect, m.held);
-                let copy = same
-                    && match action {
-                        Some(Gesture::Release) => r.clicked_by(PointerButton::Primary),
-                        Some(Gesture::Key) => m.focused && r.has_focus() && r.clicked(),
-                        _ => false,
-                    };
-                m.prior = visible.then_some((r.id, r.rect));
-                m.held = same && action == Some(Gesture::Hold) && r.is_pointer_button_down_on();
-                m.focused = r.has_focus();
-                m.pending = Some((ctx.clone(), copy));
-                if copy {
+                let copy = m
+                    .copy
+                    .show(ui, crate::locale::tr("Copy mention", "멘션 복사"), true);
+                let insert = m.add.as_mut().is_some_and(|add| {
+                    add.button
+                        .show(ui, crate::locale::tr("Add to chat", "채팅에 추가"), false)
+                });
+                let action = match (copy, insert) {
+                    (true, false) => Some(Action::Copy),
+                    (false, true) => Some(Action::Add),
+                    _ => None,
+                };
+                let close = action.is_some();
+                m.pending = Some((ctx.clone(), action));
+                if close {
                     ui.close();
                 }
             });
@@ -170,21 +237,28 @@ impl App {
         let Some(mut m) = self.tools.file_mention.take() else {
             return;
         };
-        let Some((ctx, copy)) = m.pending.take() else {
+        let Some((ctx, action)) = m.pending.take() else {
             return;
         };
         if m.pass == ctx.cumulative_pass_nr()
             && self.mention_scope(&ctx, Some(m.popup)) == Some(m.scope)
+            && m.add.as_ref().is_none_or(|add| {
+                add.seen == Some(m.pass) && self.empty_mention_target(&ctx) == Some(add.target)
+            })
         {
-            if !copy && Popup::is_id_open(&ctx, m.popup) {
+            if action.is_none() && Popup::is_id_open(&ctx, m.popup) {
                 self.tools.file_mention = Some(m);
                 return;
             }
-            if copy
+            if let Some(action) = action
                 && ctx.output(|o| o.commands.is_empty())
                 && let Some(link) = mention(rows(&self.tools.files, "entries"), m.index)
             {
-                ctx.copy_text(link);
+                match action {
+                    Action::Copy => ctx.copy_text(link),
+                    Action::Add if m.add.is_some() => self.place_menu_mention(&ctx, link),
+                    Action::Add => (),
+                }
             }
         }
         Popup::close_id(&ctx, m.popup);

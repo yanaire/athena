@@ -283,22 +283,16 @@ impl Completion {
         if let Some(path) = menu.draw(field, action, pointer) {
             // Picking a result is one editor command, not part of the typing
             // burst that produced the query or the text typed after it.
-            let mut state = output.state.clone();
-            let mut history = state.undoer();
-            history.add_undo(&(current, text.clone()));
-            let (range, replacement, caret) = trigger.replacement(text, &path);
-            text.replace_range(range, &replacement);
-            let next = egui::text::CCursorRange::one(egui::text::CCursor::new(caret));
-            let inserted = (next, text.clone());
-            // Unlike add_undo alone, feeding the change also invalidates a
-            // stale redo branch. Use only this editor's existing undo stack.
-            history.feed_state(now, &inserted);
-            history.add_undo(&inserted);
-            state.set_undoer(history);
-            state.cursor.set_char_range(Some(next));
-            egui::TextEdit::store_state(ctx, field.id, state);
-            field.request_focus();
-            ctx.request_repaint();
+            let edit = trigger.replacement(text, &path);
+            replace_path(
+                ctx,
+                field.id,
+                output.state.clone(),
+                text,
+                current,
+                edit,
+                now,
+            );
             return None;
         }
         if pointer {
@@ -316,7 +310,68 @@ impl Completion {
     }
 }
 
+fn replace_path(
+    ctx: &egui::Context,
+    editor: Id,
+    mut state: egui::text_edit::TextEditState,
+    text: &mut String,
+    current: egui::text::CCursorRange,
+    (range, replacement, caret): (std::ops::Range<usize>, String, usize),
+    now: f64,
+) {
+    let mut history = state.undoer();
+    history.add_undo(&(current, text.clone()));
+    text.replace_range(range, &replacement);
+    let next = egui::text::CCursorRange::one(egui::text::CCursor::new(caret));
+    let inserted = (next, text.clone());
+    // Unlike add_undo alone, feeding the change also invalidates a
+    // stale redo branch. Use only this editor's existing undo stack.
+    history.feed_state(now, &inserted);
+    history.add_undo(&inserted);
+    state.set_undoer(history);
+    state.cursor.set_char_range(Some(next));
+    egui::TextEdit::store_state(ctx, editor, state);
+    ctx.memory_mut(|m| m.request_focus(editor));
+    ctx.request_repaint();
+}
+
+// A Files menu has no authority to replace or append to existing text.
+// Require the live editor's own empty cursor and reuse its Undo stack.
+fn fill_empty(ctx: &egui::Context, editor: Id, text: &mut String, mut link: String) -> bool {
+    if !text.is_empty() || link.is_empty() {
+        return false;
+    }
+    let Some(state) = egui::TextEdit::load_state(ctx, editor) else {
+        return false;
+    };
+    let current = state
+        .cursor
+        .char_range()
+        .unwrap_or_else(|| egui::text::CCursorRange::one(egui::text::CCursor::new(0)));
+    if !current.is_empty() || current.primary.index != 0 {
+        return false;
+    }
+    link.push(' ');
+    let end = link.chars().count();
+    replace_path(
+        ctx,
+        editor,
+        state,
+        text,
+        current,
+        (0..0, link, end),
+        ctx.input(|i| i.time),
+    );
+    true
+}
+
 impl App {
+    pub(crate) fn place_menu_mention(&mut self, ctx: &egui::Context, link: String) {
+        let editor = composer_id(&self.thread);
+        if fill_empty(ctx, editor, &mut self.draft.text, link) {
+            self.commands.composer_focus = true;
+        }
+    }
     // This adapter is exclusive to the local desktop NativeHost. The owner
     // clock is an invalidation fence, NOT proof of remote filesystem access.
     // Workspace::call still validates the cwd against its granted roots.

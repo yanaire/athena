@@ -460,6 +460,35 @@ fn very_long_parent_does_not_push_the_pick_target_out_of_the_menu() {
     assert!(s.commands.paths.menu.is_none());
 }
 
+#[test]
+fn explicit_file_mention_is_one_edit_and_never_replaces_an_existing_draft() {
+    let mut field = Field::new();
+    field.settle();
+    let id = composer_id("demo");
+    let link = App::file_mention("docs/한 [1].rs").unwrap();
+    let desired = format!("{link} ");
+    assert!(!fill_empty(
+        &field.ctx,
+        id.with("hidden"),
+        &mut field.text,
+        link.clone()
+    ));
+    assert!(fill_empty(&field.ctx, id, &mut field.text, link.clone()));
+    field.frame(vec![]);
+    assert_eq!(field.text, desired);
+    let state = egui::TextEdit::load_state(&field.ctx, id).unwrap();
+    let cursor = state.cursor.char_range().unwrap();
+    assert!(cursor.is_empty());
+    assert_eq!(cursor.primary.index, desired.chars().count());
+    assert!(!fill_empty(&field.ctx, id, &mut field.text, link));
+    assert_eq!(field.text, desired);
+    undo_path(&mut field, false);
+    assert!(field.text.is_empty());
+    undo_path(&mut field, true);
+    assert_eq!(field.text, desired);
+    assert!(field.queries.is_empty());
+}
+
 fn undo_path(field: &mut Field, redo: bool) {
     let mut event = key(Key::Z);
     if let Event::Key { modifiers, .. } = &mut event {
