@@ -18,6 +18,7 @@ mod copy_button;
 mod landing;
 mod pages;
 mod reply_copy;
+mod session_note;
 mod suggestion_row;
 pub(crate) use pages::Pages;
 mod feedback;
@@ -316,6 +317,7 @@ impl App {
         space.set_bottom(top - 10.);
         if intro.is_none() && !moved && actual <= height + 0.5 {
             self.stash_shoulder(ui, &mut space);
+            session_note::show(self, ui, &mut space);
         }
         let mut area = ui.new_child(
             egui::UiBuilder::new()
