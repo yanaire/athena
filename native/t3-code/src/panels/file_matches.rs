@@ -37,7 +37,7 @@ enum Phase {
 
 pub(super) struct Listing {
     scope: FileScope,
-    serial: u64,
+    pub(super) serial: u64,
     source: Source,
     phase: Phase,
     visit: Option<(u64, Id)>,

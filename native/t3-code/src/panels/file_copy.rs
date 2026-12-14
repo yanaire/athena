@@ -20,7 +20,7 @@ struct Check {
 }
 
 #[derive(PartialEq)]
-enum Gesture {
+pub(super) enum Gesture {
     Hold,
     Release,
     Key,
@@ -28,7 +28,7 @@ enum Gesture {
 
 // Use raw events too: a shortcut or another editor may already have
 // consumed part of a mixed input batch by the time the panel is drawn.
-fn gesture(ctx: &Context, rect: Rect, mut held: bool) -> Option<Gesture> {
+pub(super) fn gesture(ctx: &Context, rect: Rect, mut held: bool) -> Option<Gesture> {
     ctx.input(|i| {
         if i.modifiers.any()
             || i.events
@@ -104,24 +104,32 @@ impl App {
             || t.reset_file_editor
             || t.saving.is_some()
             || t.opening.is_some()
-            || [
-                Job::Read,
-                Job::Save,
-                Job::Files,
-                Job::Open,
-                Job::Focus,
-                Job::Access,
-                Job::ApplyPermission,
-                Job::Create,
-                Job::Rewind,
-                Job::Thread,
-                Job::Shell,
-                Job::GrantFolder,
-                Job::UpdateProject,
-                Job::MoveThread,
-            ]
-            .into_iter()
-            .any(|job| self.jobs.busy(job))
+            || self.file_copy_blocked(ctx, None)
+        {
+            return None;
+        }
+        Some(clock)
+    }
+
+    pub(super) fn file_copy_blocked(&self, ctx: &Context, own_menu: Option<Id>) -> bool {
+        [
+            Job::Read,
+            Job::Save,
+            Job::Files,
+            Job::Open,
+            Job::Focus,
+            Job::Access,
+            Job::ApplyPermission,
+            Job::Create,
+            Job::Rewind,
+            Job::Thread,
+            Job::Shell,
+            Job::GrantFolder,
+            Job::UpdateProject,
+            Job::MoveThread,
+        ]
+        .into_iter()
+        .any(|job| self.jobs.busy(job))
             || self.commands.ime_active()
             || self.commands.find
             || self.commands.palette
@@ -135,14 +143,11 @@ impl App {
             || self.forge.open()
             || self.awaiting_composer_reply()
             || self.permission_pending()
-            || egui::Popup::is_any_open(ctx)
+            || (egui::Popup::is_any_open(ctx)
+                && own_menu.is_none_or(|id| !egui::Popup::is_id_open(ctx, id)))
             || ctx.memory(|m| m.top_modal_layer().is_some())
             || !ctx.input(|i| i.focused)
             || ctx.dragged_id().is_some()
-        {
-            return None;
-        }
-        Some(clock)
     }
 
     pub(super) fn file_copy_button(&mut self, ui: &mut Ui, editor: Id, gap: Option<Rect>) {

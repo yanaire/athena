@@ -320,7 +320,7 @@ impl App {
     // This adapter is exclusive to the local desktop NativeHost. The owner
     // clock is an invalidation fence, NOT proof of remote filesystem access.
     // Workspace::call still validates the cwd against its granted roots.
-    fn path_owner(&self) -> Option<Id> {
+    pub(crate) fn path_owner(&self) -> Option<Id> {
         let target = self.command_target()?;
         let project = self.settings.ready_checkout(&target)?;
         let clock = self.jobs.provider_clock();
@@ -348,6 +348,10 @@ impl App {
             &self.model,
             &self.draft.attachments,
         )))
+    }
+
+    pub(crate) fn file_mention(path: &str) -> Option<String> {
+        markdown::safe(path).then(|| markdown::link(path))
     }
 
     pub(crate) fn path_reply(&mut self, serial: u64, data: Option<&Value>) {

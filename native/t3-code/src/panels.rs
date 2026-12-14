@@ -18,6 +18,7 @@ mod file_editor_tests;
 mod file_find;
 mod file_gutter;
 mod file_matches;
+mod file_mention;
 #[cfg(feature = "athena-preview")]
 mod outputs_sheet;
 pub(crate) mod search_line;
@@ -55,6 +56,7 @@ pub struct Tools {
     directory: String,
     files: Value,
     file_listing: Option<file_matches::Listing>,
+    file_mention: Option<file_mention::Menu>,
     file: String,
     file_owner: Option<FileScope>,
     opening: Option<FileRead>,
@@ -682,6 +684,7 @@ impl App {
 
     pub(crate) fn end_file_frame(&mut self) {
         self.finish_file_copy();
+        self.finish_mention();
         if self.tools.panel != Panel::Files || !self.tools.file.is_empty() {
             self.tools.file_listing = None;
         }
@@ -908,6 +911,7 @@ impl App {
         let visit = self.file_row_visit(ui);
         let entries = rows(&self.tools.files, "entries");
         let mut open = None;
+        let mut mention = None;
         let note = self
             .tools
             .file_listing
@@ -936,7 +940,7 @@ impl App {
                 }
                 ui.spacing_mut().item_spacing.y = 1.;
                 file_matches::show(ui, visit, |ui| {
-                    for entry in entries {
+                    for (index, entry) in entries.iter().enumerate() {
                         let path = s(entry, "path");
                         let name = if self.tools.search.is_empty() {
                             path.rsplit('/').next().unwrap_or(path)
@@ -951,12 +955,16 @@ impl App {
                             false,
                         )
                         .on_hover_text(path);
+                        if let Some(at) = file_mention::requested(&row) {
+                            mention = Some((index, at));
+                        }
                         if file_matches::chosen(row) && file_matches::valid_entry(entry) {
                             open = Some((path.to_owned(), dir));
                         }
                     }
                 });
             });
+        self.mention_menu(ui, mention);
         if let Some((path, dir)) = open
             && self.owns_file_rows()
         {

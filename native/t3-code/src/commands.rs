@@ -893,7 +893,12 @@ impl App {
             self.open_settings(0);
             return;
         }
-        if ime || displaced || permission_closed || self.composer_covered() || self.rename.is_some()
+        if ime
+            || displaced
+            || permission_closed
+            || self.composer_covered()
+            || self.rename.is_some()
+            || self.mention_key(ctx)
         {
             return;
         }

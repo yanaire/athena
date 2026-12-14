@@ -111,7 +111,7 @@ fn recognized(path: &str) -> bool {
     )
 }
 
-fn link(path: &str) -> String {
+pub(super) fn link(path: &str) -> String {
     let mut out = String::from("[");
     for c in path.rsplit('/').next().unwrap_or_default().chars() {
         match c {
