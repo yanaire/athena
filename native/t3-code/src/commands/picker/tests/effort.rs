@@ -358,3 +358,167 @@ fn ambiguous_or_stale_options_do_not_receive_a_saved_label() {
         );
     }
 }
+
+fn custom() -> Driver {
+    let mut d = fixture();
+    d.config["providers"][0]["auth"] = json!({"status":"authenticated"});
+    d.config["providers"][0]["models"][0]["isCustom"] = json!(true);
+    d.config["settings"]["providerInstances"]["codex"] = json!({"driver":"codex","config":{
+        "customModels":[{"slug":"first","name":"GPT-6 Astra","capabilities":{"optionDescriptors":[
+            {"id":"serviceTier","type":"select","label":"Speed","options":[{"id":"default","label":"Standard"}]},
+            {"id":"reasoningEffort","type":"select","currentValue":"medium","label":"Ignored override","options":[
+                {"id":"high","label":"Never print these"},
+                {"id":"medium","label":"Arbitrary label","isDefault":true},
+                {"id":"xhigh","label":"Provider string"},
+                {"id":"low","label":"More text"}
+            ]}
+        ]}}]
+    }});
+    d.detail["thread"]["runtimeMode"] = json!("approval-required");
+    d.detail["thread"]["updatedAt"] = json!("2026-03-17T19:12:18Z");
+    d.shell["threads"][0] = d.detail["thread"].clone();
+    d
+}
+
+#[test]
+fn custom_choices_are_notes_not_supported_effort_or_a_new_default() {
+    use crate::locale::{Language, activate};
+    for lang in [Language::English, Language::Korean] {
+        activate(lang);
+        let mut d = custom();
+        let before = (d.config.clone(), d.detail.clone(), d.shell.clone());
+        d.status = status(&d, &json!({}));
+        d.trigger();
+        let mut previous = 0.;
+        for label in [
+            tr("Support unverified", "지원 여부 미확인"),
+            tr("Configured levels", "직접 설정한 수준"),
+            tr("High", "높음"),
+            tr("Medium", "보통"),
+            tr("Extra high", "더 높음"),
+            tr("Low", "낮음"),
+        ] {
+            let point = d.drawn.iter().find(|(text, _)| text == label).unwrap().1;
+            assert!(point.y > previous, "{label}");
+            previous = point.y;
+            d.click(point);
+        }
+        assert!(!d.drawn.iter().any(|(s, _)| matches!(
+            s.as_str(),
+            "Ignored override"
+                | "Never print these"
+                | "Arbitrary label"
+                | "Provider string"
+                | "More text"
+        )));
+        d.query("5.5");
+        assert!(
+            d.drawn
+                .iter()
+                .any(|(s, _)| s == tr("Configured levels", "직접 설정한 수준"))
+        );
+        d.press(Key::Escape);
+        assert!(d.sent.is_empty() && d.starred.is_empty());
+        assert_eq!((d.config, d.detail, d.shell), before);
+    }
+}
+
+#[test]
+fn stale_or_ambiguous_custom_levels_are_not_listed() {
+    let mut d = custom();
+    let config = d.config.clone();
+    let shell = d.shell.clone();
+    let detail = d.detail.clone();
+    for case in [
+        "unknown auth",
+        "other instance",
+        "wrong driver",
+        "project override",
+        "managed",
+        "archived",
+        "guest",
+        "old",
+        "different mode",
+        "wrong environment",
+        "catalog mismatch",
+        "catalog duplicate",
+        "string alias",
+        "id alias",
+        "second descriptor",
+        "other trait",
+        "no options",
+        "unknown level",
+        "missing label",
+        "two defaults",
+        "stale default",
+        "duplicate value",
+        "stored",
+        "edited",
+        "blocked",
+        "no shell",
+    ] {
+        d.config = config.clone();
+        d.detail = detail.clone();
+        d.shell = shell.clone();
+        let config = &mut d.config;
+        let models =
+            &mut config["settings"]["providerInstances"]["codex"]["config"]["customModels"];
+        let definition = models[0].clone();
+        let descriptors = &mut models[0]["capabilities"]["optionDescriptors"];
+        let effort = &mut descriptors[1];
+        match case {
+            "unknown auth" => config["providers"][0]["auth"]["status"] = json!("unknown"),
+            "other instance" => models[0]["instanceId"] = json!("expected"),
+            "wrong driver" => {
+                config["settings"]["providerInstances"]["codex"]["driver"] = json!("pi")
+            }
+            "project override" => {
+                config["settings"]["projectSettingsOverrides"]["p"]["providerInstances"]["codex"] =
+                    json!({})
+            }
+            "managed" => {
+                config["managedPolicy"] = json!({"organization":"Example","lockedSettings":[]})
+            }
+            "archived" => d.shell["threads"][0]["archivedAt"] = json!("now"),
+            "guest" => d.detail["thread"]["guestShare"] = json!({}),
+            "old" => d.shell["threads"][0]["updatedAt"] = json!("older"),
+            "different mode" => d.detail["thread"]["runtimeMode"] = json!("auto"),
+            "wrong environment" => models[0]["environmentId"] = json!("other"),
+            "catalog mismatch" => models[0]["name"] = json!("Different"),
+            "catalog duplicate" => config["providers"][0]["models"]
+                .as_array_mut()
+                .unwrap()
+                .push(definition),
+            "string alias" => models.as_array_mut().unwrap().push(json!(" first ")),
+            "id alias" => models.as_array_mut().unwrap().push(json!({"id":"first"})),
+            "second descriptor" => descriptors[0]["id"] = json!("reasoningEffort"),
+            "other trait" => descriptors[0]["id"] = json!("thought_level"),
+            "no options" => effort["options"] = json!([]),
+            "unknown level" => effort["options"][0]["id"] = json!("maximum"),
+            "missing label" => effort["options"][0]["label"] = Value::Null,
+            "two defaults" => effort["options"][2]["isDefault"] = json!(true),
+            "stale default" => effort["currentValue"] = json!("high"),
+            "duplicate value" => effort["options"][0]["id"] = json!("low"),
+            "stored" => {
+                d.detail["thread"]["modelSelection"]["options"] = json!({"reasoningEffort":"low"})
+            }
+            _ => {}
+        }
+        let options = if case == "edited" {
+            json!({"reasoningEffort":"high"})
+        } else {
+            json!({})
+        };
+        d.status = display::Status::for_current(
+            &d.config,
+            ("codex", "first"),
+            "approval-required",
+            &options,
+            &d.detail["thread"],
+            case == "blocked",
+            (case != "no shell").then_some(&d.shell["threads"][0]),
+        );
+        assert!(!d.status.shows_custom_levels(), "{case}");
+        assert!(d.sent.is_empty() && d.starred.is_empty());
+    }
+}

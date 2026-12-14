@@ -6,6 +6,8 @@ use egui::{
     WidgetType, pos2, vec2,
 };
 
+mod configured;
+
 const WIDTH: f32 = 554.;
 const HEIGHT: f32 = 393.;
 const RAIL: f32 = 44.;
@@ -19,9 +21,15 @@ const EDGE: f32 = 8.;
 pub(super) struct Status {
     pub(super) mode: Option<&'static str>,
     pub(super) effort: Option<&'static str>,
+    levels: Option<configured::Levels>,
 }
 
 impl Status {
+    #[cfg(test)]
+    pub(super) fn shows_custom_levels(&self) -> bool {
+        self.levels.is_some()
+    }
+
     pub(super) fn for_current(
         config: &Value,
         active: (&str, &str),
@@ -65,7 +73,17 @@ impl Status {
                 && matching.next().is_none()
                 && model.get("capabilities") == Some(&Value::Null)
             {
-                if saved_empty {
+                if saved_empty && model["isCustom"] == true {
+                    status.effort = Some(tr("Support unverified", "지원 여부 미확인"));
+                    if status.mode.is_some()
+                        && thread["runtimeMode"] == runtime
+                        && let Some(shell) = observed
+                        && let Some(levels) =
+                            configured::Levels::read(config, thread, shell, entry, model)
+                    {
+                        status.levels = Some(levels);
+                    }
+                } else if saved_empty {
                     status.effort = Some(tr("No effort levels", "추론 수준 없음"));
                 } else if status.mode.is_some()
                     && thread.get("runtimeMode").is_none_or(|mode| mode == runtime)
@@ -120,22 +138,24 @@ impl Status {
             }
             _ => None,
         };
-        Self { mode, effort }
+        Self {
+            mode,
+            effort,
+            ..Self::default()
+        }
     }
 }
 
-// A legacy option array is not the editable map. Only describe the value
-// recorded on this thread; never turn it into a supported or applied option.
-fn saved_effort(
+fn matches_current(
     config: &Value,
     thread: &Value,
     shell: &Value,
     provider: &Value,
     model: &Value,
-) -> Option<&'static str> {
+) -> bool {
     let env = s(&config["environment"], "environmentId");
     let saved = &thread["modelSelection"];
-    if env.trim().is_empty()
+    !(env.trim().is_empty()
         || s(thread, "id").trim().is_empty()
         || s(thread, "projectId").trim().is_empty()
         || [
@@ -151,10 +171,22 @@ fn saved_effort(
         || [thread, shell, saved, model]
             .iter()
             .any(|v| v.get("environmentId").is_some_and(|id| id != env))
-        || !eligible(config, provider, s(thread, "projectId"))
-    {
+        || !eligible(config, provider, s(thread, "projectId")))
+}
+
+// A legacy option array is not the editable map. Only describe the value
+// recorded on this thread; never turn it into a supported or applied option.
+fn saved_effort(
+    config: &Value,
+    thread: &Value,
+    shell: &Value,
+    provider: &Value,
+    model: &Value,
+) -> Option<&'static str> {
+    if !matches_current(config, thread, shell, provider, model) {
         return None;
     }
+    let saved = &thread["modelSelection"];
     let mut ids = HashSet::new();
     let mut effort = None;
     for row in saved["options"].as_array()? {
@@ -373,6 +405,9 @@ fn summary(ui: &mut Ui, body: &mut Rect, model: Option<&str>, status: Status) {
         14.,
         false,
     );
+    if let Some(levels) = status.levels {
+        levels.draw(ui, side);
+    }
 }
 
 fn focus(ui: &Ui, rect: Rect) {

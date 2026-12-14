@@ -756,25 +756,38 @@ impl App {
         let jump_labels = jumps::labels(&self.config, |when| self.shortcut_when(when, editing));
         // An in-flight mutation is not evidence of a saved option. The picker
         // already requires a live visit and an available, unambiguous model.
-        let observed = if self.detail["thread"]["modelSelection"]["options"].is_array()
-            && !self.pending_sync
-            && !self.permission_pending()
-            && self.sending.is_none()
-            && ![
-                Job::Mutate,
-                Job::Thread,
-                Job::Shell,
-                Job::Create,
-                Job::Send,
-                Job::ModeLimits,
-            ]
-            .into_iter()
-            .any(|job| self.jobs.busy(job))
-        {
-            self.command_target().map(|target| target.row)
-        } else {
-            None
-        };
+        let observed =
+            if !self.pending_sync
+                && !self.permission_pending()
+                && self.sending.is_none()
+                && ![
+                    Job::Mutate,
+                    Job::Thread,
+                    Job::Shell,
+                    Job::Create,
+                    Job::Send,
+                    Job::ModeLimits,
+                ]
+                .into_iter()
+                .any(|job| self.jobs.busy(job))
+            {
+                self.command_target()
+                    .filter(|target| {
+                        // Preserve the legacy saved array path. For a configuration
+                        // note require the same live project, detail and catalog.
+                        self.detail["thread"]["modelSelection"]["options"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty())
+                            || (self.jobs.current_revision().is_some_and(|n| {
+                                self.shell["snapshotSequence"].as_u64() == Some(n)
+                            }) && self.jobs.provider_catalog_ready(self.jobs.provider_clock())
+                                && target.resolve().is_some()
+                                && self.settings.ready_checkout(target).is_some())
+                    })
+                    .map(|target| target.row)
+            } else {
+                None
+            };
         let status = display::Status::for_current(
             &self.config,
             (&self.provider, &self.model),
