@@ -13,6 +13,7 @@ use std::{
 use t3_server::Workspace;
 use uuid::Uuid;
 
+mod attachment_receipt;
 mod create_navigation;
 #[cfg(test)]
 mod create_navigation_tests;
@@ -111,6 +112,7 @@ pub struct App {
     pub generation: u64,
     /// Ephemeral layout only. The server still owns every thread.
     pub(crate) fresh_composer: bool,
+    attachment_receipt: attachment_receipt::Pending,
     pub project: String,
     pub thread: String,
     pub shell: Value,
@@ -190,6 +192,7 @@ impl App {
             jobs: Jobs::new(ctx, workspace, handle),
             generation: 1,
             fresh_composer: window_drafts::created_for_window(&initial, &saved),
+            attachment_receipt: Default::default(),
             thread: s(&initial, "bootstrapThreadId").to_owned(),
             project: s(&initial, "bootstrapProjectId").to_owned(),
             shell: Value::Null,
@@ -295,7 +298,22 @@ impl App {
         if job == Job::Read {
             self.begin_file_read(&input);
         }
+        let attachment = if job == Job::Attachment {
+            if self.jobs.busy(job) {
+                return;
+            }
+            let Some(visit) = self.attachment_visit() else {
+                self.attachment_changed();
+                return;
+            };
+            Some(visit)
+        } else {
+            None
+        };
         self.jobs.submit(job, self.generation, method, input);
+        if let Some(owner) = attachment {
+            self.attachment_receipt.bind(self.jobs.last_issued(), owner);
+        }
         self.observe_draft_job(job);
     }
 
@@ -388,6 +406,7 @@ impl App {
         self.settings.park_project();
         let tools = self.tools_after_switch();
         self.generation += 1;
+        self.attachment_receipt = Default::default();
         self.fresh_composer = false;
         self.commands.picker.reset();
         self.commands.paths = Default::default();
@@ -561,6 +580,10 @@ impl App {
             if job == Job::Create {
                 self.discard_create();
             }
+            return;
+        }
+        if job == Job::Attachment && !self.accept_attachment(reply.serial) {
+            self.attachment_changed();
             return;
         }
         if job == Job::ComposerPath {
@@ -852,6 +875,7 @@ impl App {
             self.observe_file_scope();
             self.discard_stale_rename();
             self.observe_project_scope(job, reply.serial);
+            self.observe_attachment_visit();
             self.reconcile_draft_marks(true);
             self.observe_model_picker();
         }
