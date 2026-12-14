@@ -320,6 +320,10 @@ impl App {
         let mut area = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("messages")
+                .ui_stack_info(assistant_message::timeline_info(
+                    ui,
+                    composer_id(&self.thread),
+                ))
                 .max_rect(space)
                 .layout(Layout::top_down(Align::Min)),
         );

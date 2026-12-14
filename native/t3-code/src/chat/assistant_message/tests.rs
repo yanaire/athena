@@ -323,3 +323,64 @@ fn markdown_actions_follow_the_language_but_copy_only_the_code() {
 
 mod copy;
 mod time;
+
+#[test]
+fn timeline_focus_probe_does_not_clear_an_editor_after_a_popup_click() {
+    let ctx = Context::default();
+    let editor = crate::commands::composer_id("a");
+    let mut draft = String::from("@lib");
+    let mut button = Pos2::ZERO;
+    let mut picked = false;
+    for step in 0..4 {
+        let events = if matches!(step, 1 | 2) {
+            vec![
+                Event::PointerMoved(button),
+                Event::PointerButton {
+                    pos: button,
+                    button: PointerButton::Primary,
+                    pressed: step == 1,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        } else {
+            vec![]
+        };
+        let _ = ctx.run(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let field = egui::TextEdit::multiline(&mut draft)
+                        .id(editor)
+                        .show(ui)
+                        .response;
+                    let pick = ui.button("Pick");
+                    button = pick.rect.center();
+                    if pick.clicked() {
+                        picked = true;
+                        field.request_focus();
+                    }
+                    let info = timeline_info(ui, editor);
+                    ui.scope_builder(egui::UiBuilder::new().ui_stack_info(info), |ui| {
+                        let action = ui.button("Copy");
+                        if step == 3 {
+                            assert!(field.has_focus());
+                            action.request_focus();
+                            assert!(engaged(ui, action.rect));
+                        } else if pick.clicked() {
+                            assert!(field.has_focus());
+                            assert!(!engaged(ui, action.rect));
+                            assert!(
+                                field.has_focus(),
+                                "an unrelated reply must not take editor focus"
+                            );
+                        }
+                    });
+                });
+            },
+        );
+    }
+    assert!(picked);
+}

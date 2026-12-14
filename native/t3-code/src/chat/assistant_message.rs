@@ -29,12 +29,34 @@ fn body<'a>(item: &'a Value, items: &[Value]) -> &'a str {
     crate::locale::tr("(Empty response)", "(빈 응답)")
 }
 
+const LIVE_COMPOSER: &str = "outside-timeline-editor";
+
+// read_response rebuilds the response, including surrendering focus on
+// outside clicks in egui 0.33. A composer selection may just have returned
+// focus to its editor, which is never an action inside a message bubble.
+// Tag only this pass's messages UI; do not request focus a second time.
+pub(super) fn timeline_info(ui: &Ui, editor: egui::Id) -> egui::UiStackInfo {
+    let info = egui::UiStackInfo::default();
+    if ui.input(|i| i.pointer.any_click() || i.pointer.any_pressed())
+        && ui.memory(|m| m.has_focus(editor))
+    {
+        info.with_tag_value(LIVE_COMPOSER, editor)
+    } else {
+        info
+    }
+}
+
 pub(super) fn engaged(ui: &Ui, area: egui::Rect) -> bool {
     if ui.rect_contains_pointer(area) || ui.input(|i| i.has_touch_screen()) {
         return true;
     }
     let focused = ui.memory(|m| m.focused());
     focused
+        .filter(|id| {
+            !ui.stack()
+                .iter()
+                .any(|scope| scope.tags().get_downcast::<egui::Id>(LIVE_COMPOSER) == Some(id))
+        })
         .and_then(|id| ui.ctx().read_response(id))
         .is_some_and(|r| r.layer_id == ui.layer_id() && area.contains(r.rect.center()))
 }

@@ -459,3 +459,90 @@ fn very_long_parent_does_not_push_the_pick_target_out_of_the_menu() {
     assert_eq!(s.queries, ["main"]);
     assert!(s.commands.paths.menu.is_none());
 }
+
+fn undo_path(field: &mut Field, redo: bool) {
+    let mut event = key(Key::Z);
+    if let Event::Key { modifiers, .. } = &mut event {
+        *modifiers = Modifiers {
+            command: true,
+            ctrl: true,
+            shift: redo,
+            ..Default::default()
+        };
+    }
+    field.frame(vec![event.clone()]);
+    if let Event::Key { pressed, .. } = &mut event {
+        *pressed = false;
+    }
+    field.frame(vec![event]);
+}
+
+#[test]
+fn path_acceptance_is_one_undo_step_even_between_rapid_edits() {
+    for pointer in [false, true] {
+        let mut field = Field::ready();
+        let original = field.text.clone();
+        let caret_before = original.chars().count();
+        if pointer {
+            let at = field.menu().visible[0].1.center();
+            field.frame(click(at, true));
+            field.frame(click(at, false));
+        } else {
+            field.press(Key::ArrowDown);
+            field.press(Key::Tab);
+        }
+        let picked = field.text.clone();
+        assert_ne!(picked, original);
+        field.frame(vec![Event::Text("계속".into())]);
+        assert_eq!(field.text, format!("{picked}계속"));
+        undo_path(&mut field, false);
+        assert_eq!(field.text, picked);
+        undo_path(&mut field, false);
+        assert_eq!(field.text, original);
+        let id = composer_id("demo");
+        let range = egui::TextEdit::load_state(&field.ctx, id)
+            .unwrap()
+            .cursor
+            .char_range()
+            .unwrap();
+        assert!(range.is_empty());
+        assert_eq!(range.primary.index, caret_before);
+        field.settle();
+        assert!(field.commands.paths.menu.is_none());
+        assert_eq!(field.queries, ["src"]);
+        undo_path(&mut field, true);
+        assert_eq!(field.text, picked);
+        undo_path(&mut field, true);
+        assert_eq!(field.text, format!("{picked}계속"));
+        field.settle();
+        assert_eq!(field.queries, ["src"]);
+    }
+}
+
+#[test]
+fn undo_of_a_middle_path_preserves_prefix_suffix_and_previous_edit_position() {
+    let mut field = Field::new();
+    field.frame(vec![Event::Text("🙂 한글  뒤".into())]);
+    let pos = "🙂 한글 ".chars().count();
+    caret(&field, pos);
+    field.frame(vec![Event::Text("@src".into())]);
+    let before = field.text.clone();
+    field.settle();
+    field.commands.paths.receive(
+        1,
+        field.owner,
+        Some(&json!({"entries":[{"path":"src/tool.rs","kind":"file"}]})),
+    );
+    field.settle();
+    field.press(Key::ArrowDown);
+    field.press(Key::Enter);
+    assert_eq!(field.text, "🙂 한글 [tool.rs](src/tool.rs) 뒤");
+    undo_path(&mut field, false);
+    assert_eq!(field.text, before);
+    let state = egui::TextEdit::load_state(&field.ctx, composer_id("demo")).unwrap();
+    assert_eq!(state.cursor.char_range().unwrap().primary.index, pos + 4);
+    field.frame(vec![Event::Text("x".into())]);
+    assert_eq!(field.text, "🙂 한글 @srcx 뒤");
+    undo_path(&mut field, true);
+    assert_eq!(field.text, "🙂 한글 @srcx 뒤");
+}

@@ -212,12 +212,11 @@ impl Completion {
         }
         // TextEdit omits cursor_range while an option holds the pointer.
         // Require its actual stored collapsed selection, never assume the end.
-        let caret = output
+        let current = output
             .cursor_range
             .or_else(|| output.state.cursor.char_range())
-            .filter(|r| r.is_empty())?
-            .primary
-            .index;
+            .filter(|r| r.is_empty())?;
+        let caret = current.primary.index;
         let trigger = markdown::detect(text, caret)?;
         let key = Id::new(("file-option", field.id, text.as_str(), caret));
         let frame = ctx.cumulative_frame_nr();
@@ -278,14 +277,21 @@ impl Completion {
             }
         }
         if let Some(path) = menu.draw(field, action, pointer) {
+            // Picking a result is one editor command, not part of the typing
+            // burst that produced the query or the text typed after it.
+            let mut state = output.state.clone();
+            let mut history = state.undoer();
+            history.add_undo(&(current, text.clone()));
             let (range, replacement, caret) = trigger.replacement(text, &path);
             text.replace_range(range, &replacement);
-            let mut state = output.state.clone();
-            state
-                .cursor
-                .set_char_range(Some(egui::text::CCursorRange::one(
-                    egui::text::CCursor::new(caret),
-                )));
+            let next = egui::text::CCursorRange::one(egui::text::CCursor::new(caret));
+            let inserted = (next, text.clone());
+            // Unlike add_undo alone, feeding the change also invalidates a
+            // stale redo branch. Use only this editor's existing undo stack.
+            history.feed_state(now, &inserted);
+            history.add_undo(&inserted);
+            state.set_undoer(history);
+            state.cursor.set_char_range(Some(next));
             egui::TextEdit::store_state(ctx, field.id, state);
             field.request_focus();
             ctx.request_repaint();
