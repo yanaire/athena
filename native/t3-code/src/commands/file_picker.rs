@@ -430,12 +430,24 @@ impl Page {
                 continuous && revision.is_some() && self.painted == revision && !field.changed();
             self.painted = revision;
             let press = self.press.take();
+            // Pin to the unscrolled origin. ScrollArea rounds its content
+            // after subtracting the offset; adding that offset back can shift
+            // the title by an entire pixel at either end of a long list.
+            let origin=ui.available_rect_before_wrap().min;
             egui::ScrollArea::vertical()
                 .id_salt(("file-results", self.scope, revision))
                 .max_height(height)
                 .min_scrolled_height(if self.content.is_some(){height}else{55.})
                 .auto_shrink([false, self.content.is_none()])
                 .show(ui, |ui| {
+                    if self.content.is_some() {
+                        use egui::emath::GuiRounding;
+                        let top=origin.round_to_pixels(ui.pixels_per_point()).round_ui().y;
+                        let mut clip=ui.clip_rect();
+                        clip.min.y=clip.top().max(top);
+                        clip.max.y=clip.bottom().min(top+height);
+                        ui.set_clip_rect(clip);
+                    }
                     if !message.is_empty() {
                         theme::caption(ui, message);
                         return;
@@ -459,6 +471,7 @@ impl Page {
                     }
                     let limit=self.content.as_mut().map_or(len,|search|search.window(self.cursor,len));
                     if self.content.is_some(){ui.spacing_mut().item_spacing.y=0.;}
+                    let mut pinned=content::Pinned::default();
                     for (index, item) in items.iter().take(limit).enumerate() {
                         let active = self.cursor == index;
                         let r = ui
@@ -470,7 +483,7 @@ impl Page {
                                     index,
                                 )),
                                 |ui| {
-                                    if let Some(hit)=&item.hit {return hit.show(ui,item,active);}
+                                    if let Some(hit)=&item.hit {return hit.show(ui,item,active,&mut pinned);}
                                     super::recent::item_row(
                                         ui,
                                         &item.path[item.name..],
@@ -482,10 +495,17 @@ impl Page {
                                 },
                             )
                             .inner;
-                        let visible = ui.clip_rect().contains(r.rect.center());
+                        let visible = ui.clip_rect().contains(r.rect.center())
+                            && (item.hit.is_none() || r.interact_rect.contains(r.rect.center()));
                         let enter = gesture == Gesture::Key(Key::Enter);
                         if active && (!armed || previous != self.cursor || enter && !visible) {
-                            r.scroll_to_me(None);
+                            if item.hit.is_some() && ui.clip_rect().height()>=content::ROW_HEIGHT*2. {
+                                let mut target=r.rect;
+                                target.min.y-=content::ROW_HEIGHT;
+                                ui.scroll_to_rect(target,None);
+                            }else{
+                                r.scroll_to_me(None);
+                            }
                         }
                         if !armed || !visible || !r.enabled() {
                             continue;
@@ -513,6 +533,7 @@ impl Page {
                             action = Action::Open(index);
                         }
                     }
+                    pinned.flush(ui,None);
                     if let Some(search)=&mut self.content{search.more(ui,len);}
                 });
             ui.separator();

@@ -270,37 +270,91 @@ impl Search {
     }
 }
 
-impl Hit {
-    pub(super) fn show(&self, ui: &mut Ui, item: &Entry, active: bool) -> Response {
-        if self.heading > 0 {
-            let (box_, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
-            if ui.is_rect_visible(box_) {
-                let p = ui.painter().with_clip_rect(box_.intersect(ui.clip_rect()));
-                let right = box_.right_center() - vec2(7., 0.);
-                let count = p.text(
-                    right,
-                    Align2::RIGHT_CENTER,
-                    self.heading.to_string(),
-                    FontId::proportional(12.),
-                    theme::muted(),
-                );
-                let origin = box_.left_center() + vec2(11., 0.);
-                theme::icon(ui, origin, theme::Icon::Files, theme::muted());
-                let mut job = egui::text::LayoutJob::simple_singleline(
-                    item.path[item.name..].to_owned(),
-                    theme::heading::font(&p, 13., true),
-                    theme::ink(),
-                );
-                if item.name != 0 {
-                    let mut normal = job.sections[0].format.clone();
-                    normal.font_id = theme::heading::font(&p, 12., false);
-                    normal.color = theme::muted();
-                    job.append(&item.path[..item.name - 1], 9., normal);
-                }
-                paint(&p, job, origin + vec2(14., 0.), count.left() - 6.);
-            }
+pub(super) const ROW_HEIGHT: f32 = 28.;
+
+/// Paint the preceding file title as the next one comes into view. Use
+/// actual row bounds rather than multiplying line heights: rounding can
+/// accumulate during a long scroll at fractional desktop scale factors.
+#[derive(Default)]
+pub(super) struct Pinned<'a> {
+    file: Option<(&'a Entry, usize, egui::Rect)>,
+}
+
+impl<'a> Pinned<'a> {
+    fn next(&mut self, ui: &Ui, item: &'a Entry, count: usize, bounds: egui::Rect) {
+        self.flush(ui, Some(bounds.top()));
+        let clip = ui.clip_rect();
+        if bounds.top() < clip.top() && clip.height() >= ROW_HEIGHT * 2. {
+            self.file = Some((
+                item,
+                count,
+                bounds.translate(vec2(0., clip.top() - bounds.top())),
+            ));
+        } else {
+            Self::paint_title(ui, item, count, bounds);
         }
-        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
+    }
+
+    pub(super) fn flush(&mut self, ui: &Ui, next_top: Option<f32>) {
+        if let Some((item, count, mut rect)) = self.file.take() {
+            if let Some(y) = next_top {
+                rect = rect.translate(vec2(0., (y - rect.bottom()).min(0.)));
+            }
+            Self::paint_title(ui, item, count, rect);
+        }
+    }
+
+    fn paint_title(ui: &Ui, item: &Entry, count_label: usize, box_: egui::Rect) {
+        if ui.is_rect_visible(box_) {
+            let p = ui.painter().with_clip_rect(box_.intersect(ui.clip_rect()));
+            let right = box_.right_center() - vec2(7., 0.);
+            let count = p.text(
+                right,
+                Align2::RIGHT_CENTER,
+                count_label.to_string(),
+                FontId::proportional(12.),
+                theme::muted(),
+            );
+            let origin = box_.left_center() + vec2(11., 0.);
+            theme::icon(ui, origin, theme::Icon::Files, theme::muted());
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                item.path[item.name..].to_owned(),
+                theme::heading::font(&p, 13., true),
+                theme::ink(),
+            );
+            if item.name != 0 {
+                let mut normal = job.sections[0].format.clone();
+                normal.font_id = theme::heading::font(&p, 12., false);
+                normal.color = theme::muted();
+                job.append(&item.path[..item.name - 1], 9., normal);
+            }
+            paint(&p, job, origin + vec2(14., 0.), count.left() - 6.);
+        }
+    }
+}
+
+impl Hit {
+    pub(super) fn show<'a>(
+        &self,
+        ui: &mut Ui,
+        item: &'a Entry,
+        active: bool,
+        pinned: &mut Pinned<'a>,
+    ) -> Response {
+        if self.heading > 0 {
+            let (box_, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+            pinned.next(ui, item, self.heading, box_);
+        }
+        // This Ui belongs to exactly one result; clipping it also excludes the
+        // covered pixels from hover and pointer clicks without adding a widget.
+        if let Some((_, _, pin)) = pinned.file {
+            let mut clip = ui.clip_rect();
+            clip.min.y = pin.bottom();
+            ui.set_clip_rect(clip);
+        }
+        let (rect, r) =
+            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
         r.widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Button,
@@ -308,7 +362,9 @@ impl Hit {
                 format!("{}:{} {}", item.path, self.line, self.snippet),
             )
         });
-        if ui.is_rect_visible(rect) {
+        // Do not leave a sliver of the previous line under the pinned
+        // heading when the row's center is already outside its hit area.
+        if ui.is_rect_visible(rect) && r.interact_rect.contains(rect.center()) {
             let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
             if active || r.hovered() {
                 p.rect_filled(

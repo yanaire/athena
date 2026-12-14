@@ -92,13 +92,19 @@ struct Harness {
     ctx: Context,
     page: Page,
     now: f64,
+    painted: Vec<(String, Rect, Rect)>,
 }
 impl Harness {
     fn new() -> Self {
         let ctx = Context::default();
         let mut page = Page::new(Id::new("scope"), &ctx, 1);
         page.content = Some(Search::default());
-        Self { ctx, page, now: 0. }
+        Self {
+            ctx,
+            page,
+            now: 0.,
+            painted: vec![],
+        }
     }
     fn frame(&mut self, events: Vec<Event>) -> Action {
         self.now += 0.05;
@@ -115,6 +121,25 @@ impl Harness {
             },
         );
         assert!(out.platform_output.commands.is_empty());
+        self.painted = out
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let text = Rect::from_min_size(t.pos, t.galley.size());
+                    if t.galley.job.text == "\t 한😀끝  " {
+                        assert!(
+                            s.clip_rect.y_range().contains(text.center().y),
+                            "noninteractive row fragment under header"
+                        );
+                    }
+                    if s.clip_rect.contains(text.center()) {
+                        return Some((t.galley.job.text.clone(), text, s.clip_rect));
+                    }
+                }
+                None
+            })
+            .collect();
         action
     }
     fn key(&mut self, key: Key, pressed: bool) -> Action {
@@ -182,4 +207,111 @@ fn too_long_queries_count_utf16_and_spaces_but_do_not_search() {
         assert!(matches!(h.frame(vec![]), Action::None));
     }
     assert!(matches!(h.page.results, Results::TooLong));
+}
+
+impl Harness {
+    fn idle(&mut self, n: usize) {
+        for _ in 0..n {
+            assert!(matches!(self.frame(vec![]), Action::None));
+        }
+    }
+
+    fn title(&self, file: &str) -> Rect {
+        let mut labels = self
+            .painted
+            .iter()
+            .filter(|(text, ..)| text.starts_with(file));
+        let rect = labels.next().expect("file name visible").1;
+        assert!(labels.next().is_none(), "one heading per file");
+        rect
+    }
+
+    fn ready(&mut self, rows: Value) {
+        self.idle(4);
+        self.page.query = "line".to_string();
+        self.page.results = Results::Loading(12);
+        self.page.receive(12, Ok(rows));
+        self.idle(10);
+    }
+}
+
+#[test]
+fn long_group_title_stays_visible_at_last_line_and_is_not_an_action() {
+    for scale in [1., 1.45, 1.8] {
+        let mut h = Harness::new();
+        h.ctx.set_pixels_per_point(scale);
+        h.ready(data(150));
+        let initial = h.title("샘플.txt");
+        let count = h.painted.iter().find(|(label, rect, _)| {
+            label == "150" && (rect.center().y - initial.center().y).abs() < 2.
+        });
+        assert!(count.is_some(), "total includes unpainted rows");
+        assert!(matches!(h.key(Key::ArrowUp, true), Action::None));
+        h.key(Key::ArrowUp, false);
+        h.idle(16);
+        assert_eq!(h.page.cursor, 149);
+        let sticky = h.title("샘플.txt");
+        assert!(
+            (initial.center().y - sticky.center().y).abs() < 1.,
+            "initial {initial:?} sticky {sticky:?} at {scale}"
+        );
+        assert!(
+            h.painted
+                .iter()
+                .any(|(s, r, _)| s == "150" && r.top() > sticky.bottom())
+        );
+        assert!(matches!(h.key(Key::Enter, true), Action::Open(149)));
+        h.key(Key::Enter, false);
+        let pos = sticky.center();
+        h.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let button = Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            assert!(matches!(h.frame(vec![button]), Action::None));
+        }
+        assert_eq!(h.page.cursor, 149);
+    }
+}
+
+#[test]
+fn next_file_pushes_out_old_title_and_keyboard_wrap_reveals_first_result() {
+    let mut grouped = data(150);
+    for row in grouped["matches"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .skip(111)
+    {
+        row["path"] = json!("alternate/next.rs");
+    }
+    let mut h = Harness::new();
+    h.ready(grouped);
+    let initial = h.title("샘플.txt");
+    h.key(Key::ArrowUp, true);
+    h.key(Key::ArrowUp, false);
+    h.idle(16);
+    let next = h.title("next.rs");
+    assert!(
+        (initial.center().y - next.center().y).abs() < 1.,
+        "initial {initial:?} next {next:?}"
+    );
+    assert!(!h.painted.iter().any(|(s, ..)| s.starts_with("샘플.txt")));
+    h.key(Key::ArrowDown, true);
+    h.key(Key::ArrowDown, false);
+    h.idle(16);
+    let first = h.title("샘플.txt");
+    assert!(
+        (initial.center().y - first.center().y).abs() < 1.,
+        "initial {initial:?} and after wrap {first:?}"
+    );
+    assert!(
+        h.painted
+            .iter()
+            .any(|(s, r, _)| s == "1" && r.top() > first.bottom())
+    );
+    assert!(matches!(h.key(Key::Enter, true), Action::Open(0)));
 }
