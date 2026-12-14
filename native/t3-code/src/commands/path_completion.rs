@@ -405,8 +405,12 @@ impl App {
         )))
     }
 
+    pub(crate) fn valid_mention_path(path: &str) -> bool {
+        markdown::safe(path) && !path.contains('\u{fffd}')
+    }
+
     pub(crate) fn file_mention(path: &str) -> Option<String> {
-        markdown::safe(path).then(|| markdown::link(path))
+        Self::valid_mention_path(path).then(|| markdown::link(path))
     }
 
     pub(crate) fn path_reply(&mut self, serial: u64, data: Option<&Value>) {
