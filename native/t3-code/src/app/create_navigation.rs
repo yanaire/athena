@@ -1,6 +1,7 @@
 //! A Create response is not permission to modify whichever thread is visible.
 //! Hold only the destination and the short-lived ownership of optional follow-ups.
 use super::{App, Job, ThreadTarget, Value, s};
+mod blank;
 
 #[derive(PartialEq, Eq)]
 struct Visit {
@@ -16,6 +17,7 @@ pub(super) struct Ticket {
     thread: String,
     force_local: bool,
     link: Option<Visit>,
+    ordinary: Option<egui::Id>,
 }
 
 impl Ticket {
@@ -27,6 +29,7 @@ impl Ticket {
             thread,
             force_local: app.commands.force_local,
             link,
+            ordinary: None,
         }
     }
 
@@ -120,6 +123,7 @@ impl App {
         }
         self.query.clear();
         self.fresh_composer = true;
+        self.commands.blank_visit = blank::receipt(ticket.ordinary, self.generation, data);
         // switch() ends the Forge visit. A concurrent config/access change
         // can still retire the optional write; never retry or navigate back.
         if self.forge.awaiting_link()
@@ -151,6 +155,7 @@ fn only_the_issued_fresh_target_can_complete_a_create() {
         thread: "new".into(),
         force_local: false,
         link: None,
+        ordinary: None,
     };
     let reply = json!({"threadId":"new","resumed":false,
         "projection":{"thread":{"id":"new","projectId":"p","archivedAt":null,"deletedAt":null}}});

@@ -452,6 +452,7 @@ pub struct Commands {
     pub forward: Vec<(String, String)>,
     pub history_move: bool,
     pub force_local: bool,
+    pub(crate) blank_visit: Option<(egui::Id, u64)>,
     pub maximized: bool,
     pub previous_panel: Panel,
     pub after_send: Option<String>,

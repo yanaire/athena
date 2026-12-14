@@ -548,7 +548,7 @@ impl App {
         };
         if list.direct {
             self.commands.force_local = false;
-            self.create(self.project.clone());
+            self.ordinary_thread(self.project.clone());
         } else {
             self.choose_thread_project(ctx, list, Anchor::Shortcut);
         }
@@ -581,7 +581,7 @@ impl App {
             return;
         }
         if list.direct || event == Input::Pointer(true) {
-            self.create(self.project.clone());
+            self.ordinary_thread(self.project.clone());
             return;
         }
         self.choose_thread_project(ctx, list, anchor);
@@ -642,7 +642,7 @@ impl App {
                         if chooser.anchor == Anchor::Shortcut {
                             self.commands.force_local = false;
                         }
-                        self.create(project.id.clone());
+                        self.ordinary_thread(project.id.clone());
                     }
                 }
             }
