@@ -169,10 +169,7 @@ pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) ->
         };
     let mut send = false;
     let left = |app: &mut App, ui: &mut Ui| {
-        if button(ui, Icon::Paperclip, "", false)
-            .on_hover_text(crate::locale::tr("Attach file", "파일 첨부"))
-            .clicked()
-            && !app.jobs.busy(Job::Attachment)
+        if super::attachments::picker::requested(app, ui)
             && let Some(file) = rfd::FileDialog::new().pick_file()
         {
             app.load(Job::Attachment, "", json!(file));

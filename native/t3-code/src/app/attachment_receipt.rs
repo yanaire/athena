@@ -50,7 +50,7 @@ fn visit(target: &ThreadTarget<'_>, settings: &Settings, access: u64) -> Option<
 }
 
 impl App {
-    pub(super) fn attachment_visit(&self) -> Option<Id> {
+    pub(crate) fn attachment_visit(&self) -> Option<Id> {
         visit(
             &self.command_target()?,
             &self.settings,

@@ -6,6 +6,7 @@ use egui::{
     scroll_area::ScrollSource,
 };
 
+pub(super) mod picker;
 #[cfg(test)]
 mod tests;
 
