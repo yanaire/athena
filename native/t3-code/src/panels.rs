@@ -20,6 +20,7 @@ mod file_gutter;
 mod file_matches;
 #[cfg(feature = "athena-preview")]
 mod outputs_sheet;
+pub(crate) mod search_line;
 mod terminal;
 mod tool_diff;
 pub(crate) use terminal::LoginTerminal;
@@ -874,12 +875,8 @@ impl App {
                             open = Some((path.to_string(), line));
                         }
                         ui.add(
-                            egui::Label::new(
-                                RichText::new(s(hit, "lineContent").trim())
-                                    .monospace()
-                                    .color(muted()),
-                            )
-                            .truncate(),
+                            egui::Label::new(search_line::label(ui, hit, visit.is_some()))
+                                .truncate(),
                         );
                     }
                 });

@@ -31,35 +31,11 @@ pub(super) struct Hit {
 // pairs, backwards or overlapping matches. Paint a bounded window around
 // the left edge like the original one-line, right-elided preview.
 fn hit(row: &Value) -> Option<Hit> {
-    let line = row["lineNumber"]
-        .as_u64()
-        .filter(|n| (1..=16_777_216).contains(n))?;
-    let text = row["lineContent"]
-        .as_str()
-        .filter(|s| !s.is_empty() && s.len() <= 65536 && !s.contains(['\n', '\0']))?;
-    let spans = row["matchRanges"]
-        .as_array()
-        .filter(|v| !v.is_empty() && v.len() <= 512)?;
-    let mut scan = text.char_indices();
-    let mut unit = 0;
-    let mut pos = 0usize;
-    let mut at = |stop: u64| -> Option<usize> {
-        while unit < stop {
-            let (_, c) = scan.next()?;
-            unit += c.len_utf16() as u64;
-            pos += 1;
-        }
-        (unit == stop).then_some(pos)
-    };
-    let mut offsets = Vec::new();
-    for range in spans {
-        let start = at(range["start"].as_u64()?)?;
-        let end = at(range["end"].as_u64()?)?;
-        if start >= end {
-            return None;
-        }
-        offsets.push(start..end);
-    }
+    let crate::panels::search_line::Line {
+        line,
+        text,
+        offsets,
+    } = crate::panels::search_line::decode(row, crate::panels::search_line::Index::Scalar)?;
     let mut chars = text.chars().peekable();
     let mut snippet = String::new();
     let mut bytes = Vec::with_capacity(257);
