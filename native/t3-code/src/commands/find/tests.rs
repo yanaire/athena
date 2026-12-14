@@ -870,3 +870,103 @@ fn only_a_hidden_occurrence_opens_a_plan_after_a_blank_title_separator() {
         assert!(output.platform_output.commands.is_empty());
     }
 }
+
+#[test]
+fn completed_alert_search_follows_real_body_lines_not_generated_titles() {
+    let sample = "Intro.\r\n\r\n> [!WARNING]\r\n> **Signal** A\r\n> one\r\n>\r\n> Signal B\r\n\r\n> [!TIP]\r\n> Signal C\r\n\r\nSignal D";
+    let mut detail = plain_hits();
+    let set = |detail: &mut Value, source: &str, done: bool| {
+        detail["turnItems"][2] = json!({"id":"c","type":"assistant_message",
+            "text":source,"status":if done {"completed"}else{"running"},"streaming":!done});
+    };
+    let scope = visit();
+    set(&mut detail, sample, true);
+    let found = scope.results(&detail, "Signal");
+    assert_eq!(found.len(), 4);
+    for chrome in ["WARNING", "TIP", "경고", "팁", "!", "**", "oneSignal"] {
+        assert!(scope.results(&detail, chrome).is_empty(), "{chrome}");
+    }
+    assert!(
+        crate::markdown::reply_text(sample).is_none(),
+        "not an ordinary plan"
+    );
+    assert_eq!(
+        crate::chat::visible_find_text(&detail["turnItems"][2]).as_deref(),
+        Some("Intro.\nSignal A one\nSignal B\nSignal C\nSignal D")
+    );
+    let ctx = egui::Context::default();
+    let draw = |selected: Option<usize>| {
+        let bounds = std::cell::Cell::new(None);
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(256., 610.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mark = selected
+                        .map(|n| found.mark(2, n, true, &bounds))
+                        .unwrap_or_default();
+                    assert!(
+                        crate::markdown::render_reply_marked(
+                            ui,
+                            sample,
+                            mark,
+                            egui::Id::new("alert-visit"),
+                            true,
+                            None
+                        )
+                        .is_none()
+                    );
+                });
+            },
+        );
+        assert!(output.platform_output.commands.is_empty());
+        let words = output
+            .shapes
+            .into_iter()
+            .filter_map(|s| {
+                if let egui::Shape::Text(t) = s.shape
+                    && t.galley.text().starts_with("Signal")
+                {
+                    Some((t.galley.text().to_owned(), t.pos, t.galley.size()))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        (words, bounds.get())
+    };
+    let (base, no_mark) = draw(None);
+    assert_eq!(base.len(), 4);
+    assert!(no_mark.is_none());
+    for (i, (_, pos, _)) in base.iter().enumerate() {
+        let (actual, selected) = draw(Some(i));
+        assert_eq!(actual, base);
+        let rect = selected.expect("highlighted label");
+        assert!(
+            (rect.top() - pos.y).abs() < 1. && (rect.left() - pos.x).abs() < 1.,
+            "{rect:?} {pos:?}"
+        );
+    }
+    set(&mut detail, sample, false);
+    assert!(crate::chat::visible_find_text(&detail["turnItems"][2]).is_none());
+    // The legacy search fallback records one row but no painted spans.
+    assert_eq!(scope.results(&detail, "Signal").len(), 1);
+    for raw in [
+        "> [!NOTE]\n> Signal\n\n~~~\ncode\n~~~",
+        "> [!WARNING]\n> [Signal](secret.txt)",
+        "> > [!NOTE]\n> > Signal",
+        "- Item\n  > [!TIP]\n  > Signal",
+    ] {
+        set(&mut detail, raw, true);
+        assert!(
+            crate::chat::visible_find_text(&detail["turnItems"][2]).is_none(),
+            "{raw}"
+        );
+        assert_eq!(scope.results(&detail, "Signal").len(), 1, "{raw}");
+    }
+}

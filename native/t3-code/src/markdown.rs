@@ -4,6 +4,7 @@ use crate::{commands::find::Mark, locale::tr, theme::*};
 use egui::{Color32, FontId, Frame, Label, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
+mod file_action;
 pub(crate) mod plan;
 mod segments;
 mod table_copy;
@@ -11,6 +12,7 @@ mod table_layout;
 
 #[derive(Default)]
 struct Block<'a> {
+    file_reply: Option<(egui::Id, &'a str)>,
     mark: Mark<'a>,
     job: LayoutJob,
     list: Vec<Option<u64>>,
@@ -149,21 +151,20 @@ impl Block<'_> {
             ui.horizontal_wrapped(|ui| {
                 for url in self.links.drain(..) {
                     if url.starts_with("https://") || url.starts_with("http://") {
-                        ui.hyperlink_to(
+                        file_action::hyperlink(
+                            ui,
                             RichText::new(url.chars().take(64).collect::<String>()).small(),
                             url,
+                            self.file_reply,
                         );
-                    } else if !url.contains("://")
-                        && !url.starts_with('#')
-                        && !url.contains(':')
-                        && ui
-                            .link(
-                                RichText::new(format!("{} · {url}", tr("Open file", "파일 열기")))
-                                    .small(),
-                            )
-                            .clicked()
-                    {
-                        self.selected = Some(url);
+                    } else if !url.contains("://") && !url.starts_with('#') && !url.contains(':') {
+                        let link = ui.link(
+                            RichText::new(format!("{} · {url}", tr("Open file", "파일 열기")))
+                                .small(),
+                        );
+                        if file_action::selected(&link, self.file_reply, &url) {
+                            self.selected = Some(url);
+                        }
                     }
                 }
             });
@@ -205,6 +206,7 @@ pub fn code(ui: &mut Ui, lang: &str, source: &str) {
     code_block(ui, lang, source, None, false);
 }
 
+mod alert;
 mod fence_title;
 mod json;
 #[cfg(test)]
@@ -535,6 +537,12 @@ fn web_link(url: &str) -> bool {
 // Real soft breaks render as spaces. Reject the whole mapping before
 // painting if any unsupported block, link or transformation is present.
 pub(crate) fn reply_text(source: &str) -> Option<Cow<'_, str>> {
+    answer_text(source, false)
+}
+
+// Alert markers are consumed by GFM. Index only their actual visible body;
+// a generated, localized title does not correspond to source text.
+pub(crate) fn answer_text(source: &str, completed: bool) -> Option<Cow<'_, str>> {
     if source.contains(":codex-file-citation")
         || source.contains(":codex-followup")
         || source.contains("::artifact-template")
@@ -555,8 +563,8 @@ pub(crate) fn reply_text(source: &str) -> Option<Cow<'_, str>> {
             visible = Some(source[..source.len() - rest.len()].to_owned());
         }
         match event {
-            Event::Start(Tag::Heading { .. } | Tag::BlockQuote(None) | Tag::List(_)) if !inside => {
-                return segments::structured(source).map(Cow::Owned);
+            Event::Start(Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_)) if !inside => {
+                return segments::structured(source, completed).map(Cow::Owned);
             }
             Event::Start(Tag::Paragraph) if !inside => {
                 if started {
@@ -645,7 +653,7 @@ pub(crate) fn render_reply_marked(
     let prose = reply_prose(ui, source);
     // A renderer can be reused outside the timeline. Do not rely on the
     // caller to validate an arbitrary mark against this exact response.
-    let mark = if mark.active() && reply_text(source).is_none() {
+    let mark = if mark.active() && answer_text(source, completed).is_none() {
         Mark::default()
     } else {
         mark
@@ -713,6 +721,7 @@ fn render_blocks(
     let mut block_index = 0_usize;
     let options = options();
     let mut b = Block {
+        file_reply: code_owner.map(|(owner, done)| (owner.with((done, table_owner)), text)),
         mark,
         ..Default::default()
     };
@@ -768,8 +777,16 @@ fn render_blocks(
                     b.span(&marker, false);
                     b.marker = marker.len();
                 }
-                Tag::BlockQuote(_) => {
+                Tag::BlockQuote(kind) => {
                     b.flush(ui);
+                    if let Some(kind) = kind
+                        && matches!(code_owner, Some((_, true)))
+                        && b.quote == 0
+                        && b.list.is_empty()
+                        && !b.in_table
+                    {
+                        alert::heading(ui, kind, &text[range]);
+                    }
                     b.quote += 1;
                 }
                 Tag::Strong => b.strong = true,

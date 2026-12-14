@@ -532,7 +532,13 @@ impl App {
         self.list_row(ui, t, false);
     }
 
-    fn paint_list_row(&mut self, ui: &mut Ui, t: &Value, slim: bool) -> egui::Response {
+    fn paint_list_row(
+        &mut self,
+        ui: &mut Ui,
+        t: &Value,
+        slim: bool,
+        inline_search: bool,
+    ) -> egui::Response {
         if let Some(frame) = &mut self.inbox.navigation {
             frame.note(t);
         }
@@ -544,6 +550,7 @@ impl App {
             let mut layout = card::Layout::new(&self.shell, t, clock(), !query.is_empty())
                 .with_config(&self.config, t)
                 .with_unsent(self.has_draft_mark(t));
+            layout.inline_search = inline_search && !self.archived;
             layout.branch_source = (!self.archived && query.is_empty()).then_some(self);
             self.inbox
                 .render_row(ui, t, tid == self.thread, Some(layout))
@@ -557,7 +564,7 @@ impl App {
     }
 
     fn list_row(&mut self, ui: &mut Ui, t: &Value, slim: bool) {
-        let r = self.paint_list_row(ui, t, slim);
+        let r = self.paint_list_row(ui, t, slim, false);
         let tid = s(t, "id");
         if !row_release_is_valid(&r) || self.follows_folder_click(&r, slim) {
             return;

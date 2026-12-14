@@ -34,6 +34,25 @@ fn key(row: &Value) -> Id {
     Id::new((s(row, "environmentId"), s(row, "projectId"), s(row, "id")))
 }
 
+// A display hint only. Include every visible result when checking for
+// collisions, even when the other copy is a message-only or read-only hit.
+fn single_titles(list: &[projects::Hit], query: &str) -> Vec<bool> {
+    let mut seen = std::collections::HashMap::new();
+    let mut single = vec![false; list.len()];
+    for (i, hit) in list.iter().enumerate() {
+        let title = super::title_of(&hit.row).to_lowercase();
+        let key: String = title.split_whitespace().collect();
+        if let Some(previous) = seen.insert(key, i) {
+            single[previous] = false;
+        } else {
+            single[i] = !hit.receipt_changed
+                && !s(&hit.row, "title").trim().is_empty()
+                && (hit.local || title.contains(query));
+        }
+    }
+    single
+}
+
 impl Search {
     fn failed(&mut self, owner: Id, serial: u64) {
         if self.notice == Some((owner, Notice::Pending(serial))) {
@@ -313,10 +332,17 @@ impl App {
             }
             return true;
         }
+        let inline = (!self.settings.prefs.compact
+            && self.results["snapshotSequence"] == self.shell["snapshotSequence"]
+            && self.jobs.current_revision() == self.shell["snapshotSequence"].as_u64()
+            && !self.jobs.busy(super::Job::Access)
+            && !self.jobs.busy(super::Job::ApplyPermission)
+            && !self.permission_pending())
+        .then(|| single_titles(&list, query));
         // Use one order for paint and activation. Never open during layout:
         // a focus change or a second response must not cause a second switch.
         for (i, hit) in list.iter().enumerate() {
-            if self.search_hit(ui, hit) {
+            if self.search_hit(ui, hit, inline.as_ref().is_some_and(|flags| flags[i])) {
                 if choice.is_some() {
                     self.inbox.search.ready = false;
                 }
@@ -431,7 +457,7 @@ impl App {
         (stable && current.is_some() && press == Some(Key::Enter)).then_some(next)
     }
 
-    fn search_hit(&mut self, ui: &mut Ui, hit: &projects::Hit) -> bool {
+    fn search_hit(&mut self, ui: &mut Ui, hit: &projects::Hit, inline: bool) -> bool {
         let row = &hit.row;
         // Scope server rows away from the ordinary list as well: closing a
         // query during a held press must not activate a reused row id.
@@ -445,9 +471,23 @@ impl App {
             self.generation,
             key(row),
         );
+        // Only the inter-row gap changes here. Restore the parent's
+        // spacing before painting the existing context menu.
+        let spacing = ui.spacing().item_spacing.y;
+        if inline {
+            ui.spacing_mut().item_spacing.y = 1.;
+        }
         let r = ui
-            .push_id(id, |ui| self.paint_list_row(ui, row, false))
+            .push_id(id, |ui| self.paint_list_row(ui, row, false, inline))
             .inner;
+        if inline {
+            ui.spacing_mut().item_spacing.y = spacing;
+            // If the measured text or a badge required a full card, also
+            // restore the parent gap added by push_id after the child.
+            if r.rect.height() >= super::card::FULL_HEIGHT {
+                ui.add_space((spacing - 1.).max(0.));
+            }
+        }
         if hit.receipt_changed {
             return false;
         }
@@ -514,6 +554,29 @@ impl Search {
 mod tests {
     use super::*;
     use egui::{ImeEvent, Modifiers, RawInput};
+
+    #[test]
+    fn only_unique_metadata_matches_can_share_a_line() {
+        let hit = |title: &str, local, receipt_changed| projects::Hit {
+            row: serde_json::json!({"title":title}),
+            local,
+            receipt_changed,
+        };
+        let list = [
+            hit("Report A", false, false),
+            hit("report  a", true, false),
+            hit(" REPORT A ", false, true),
+            hit("Report B", false, false),
+            hit("보고서", true, false),
+            hit("본문", false, false),
+            hit("", true, false),
+            hit("Report C", false, true),
+        ];
+        assert_eq!(
+            single_titles(&list, "report"),
+            [false, false, false, true, true, false, false, false]
+        );
+    }
 
     #[test]
     fn only_the_issued_visit_and_serial_can_fail_the_current_notice() {

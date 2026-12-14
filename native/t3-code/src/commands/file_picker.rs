@@ -6,11 +6,26 @@ use egui::{Context, Event, Id, Key, Modifiers, PointerButton, TextEdit};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+mod content;
 const LIMIT: usize = 200;
+
+// Both search modes target the same server-authorized workspace. Never
+// decode, canonicalize or trim a displayed path into a different target.
+fn valid(path: &str) -> bool {
+    path.len() <= 4096
+        && !path.contains(['\\', ':'])
+        && !path
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        && path
+            .split('/')
+            .all(|c| c.trim() == c && !matches!(c, "" | "." | ".."))
+}
 
 struct Entry {
     path: String,
     name: usize,
+    hit: Option<content::Hit>,
 }
 
 fn entries(data: &Value) -> Option<Vec<Entry>> {
@@ -22,26 +37,14 @@ fn entries(data: &Value) -> Option<Vec<Entry>> {
     raw.iter()
         .map(|row| {
             let path = row["path"].as_str()?;
-            // A search result is not a capability to read any other path. Use
-            // canonical workspace-relative names exactly as returned; never
-            // decode or trim a potentially different spelling into a target.
-            if row["kind"] != "file"
-                || path.len() > 4096
-                || !seen.insert(path)
-                || path.contains(['\\', ':'])
-                || path.chars().any(|c| {
-                    c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-                })
-                || path
-                    .split('/')
-                    .any(|c| c.trim() != c || matches!(c, "" | "." | ".."))
-            {
+            if row["kind"] != "file" || !seen.insert(path) || !valid(path) {
                 return None;
             }
             let name = path.rfind('/').map_or(0, |slash| slash + 1);
             Some(Entry {
                 path: path.to_owned(),
                 name,
+                hit: None,
             })
         })
         .collect()
@@ -59,6 +62,7 @@ enum Results {
 
 pub(super) struct Page {
     scope: Id,
+    content: Option<content::Search>,
     parent: bool,
     field: Id,
     query: String,
@@ -94,12 +98,13 @@ fn gesture(ctx: &Context) -> Gesture {
                 | Event::MouseMoved(_)
                 | Event::Key { pressed: false, .. } => continue,
                 Event::Key {
-                    key: key @ (Key::ArrowUp | Key::ArrowDown | Key::Enter),
+                    key: key @ (Key::ArrowUp | Key::ArrowDown | Key::Enter | Key::Space),
                     pressed: true,
-                    repeat: false,
+                    repeat,
                     modifiers,
                     ..
-                } if *modifiers == Modifiers::NONE
+                } if (!*repeat || matches!(key, Key::ArrowUp | Key::ArrowDown))
+                    && *modifiers == Modifiers::NONE
                     && kind == Gesture::Quiet
                     && !i.pointer.any_down() =>
                 {
@@ -285,6 +290,7 @@ impl Page {
         Self {
             scope,
             parent: false,
+            content: None,
             field,
             sequence,
             ready_at: 0.,
@@ -297,6 +303,14 @@ impl Page {
         }
     }
 
+    fn command(&self) -> &'static str {
+        if self.content.is_some() {
+            "projectSearch.toggle"
+        } else {
+            "filePicker.toggle"
+        }
+    }
+
     fn clear(&self, ctx: &Context) {
         ctx.memory_mut(|m| m.surrender_focus(self.field));
         ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(self.field));
@@ -306,7 +320,13 @@ impl Page {
         if matches!(self.results,Results::Loading(s) if s==serial) {
             self.results = reply
                 .ok()
-                .and_then(|data| entries(&data))
+                .and_then(|data| {
+                    if let Some(search) = &mut self.content {
+                        search.rows(&data)
+                    } else {
+                        entries(&data)
+                    }
+                })
                 .map_or(Results::Failed, |v| Results::Ready(serial, v));
         }
     }
@@ -315,7 +335,7 @@ impl Page {
         let pass = ctx.cumulative_pass_nr();
         let first = self.seen.is_none();
         let continuous = self.seen.replace(pass).and_then(|p| p.checked_add(1)) == Some(pass);
-        let gesture = if ime || !continuous {
+        let mut gesture = if ime || !continuous {
             Gesture::Block
         } else {
             gesture(ctx)
@@ -335,24 +355,38 @@ impl Page {
             egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, egui::vec2(0., top));
         let modal = egui::Modal::new(id).area(area).show(ctx, |ui| {
             ui.set_width((screen.width() - 46.).clamp(180., 562.));
-            let field = ui.add(
-                TextEdit::singleline(&mut self.query)
-                    .id(self.field)
-                    .return_key(None)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(tr("Search files…", "파일 검색…")),
-            );
-            if first {
+            // An unmodified vertical arrow already belongs to the visible
+            // results. A single-line TextEdit would also move its caret to the
+            // beginning/end, causing the next typed letter to change the prefix.
+            if let Gesture::Key(k @ (Key::ArrowUp | Key::ArrowDown))=gesture
+                && matches!(&self.results,Results::Ready(serial,rows) if self.painted==Some(*serial) && !rows.is_empty())
+                && ui.memory(|m|m.has_focus(self.field))
+                && !ui.input_mut(|i|i.consume_key(Modifiers::NONE,k))
+            {
+                gesture=Gesture::Block;
+            }
+            let editor=TextEdit::singleline(&mut self.query).id(self.field).return_key(None);
+            let (field,changed)=if let Some(search)=&mut self.content{
+                ui.horizontal(|ui|{
+                    let width=(ui.available_width()-110.).max(40.);
+                    let editor=editor.desired_width(width).hint_text(tr("Search project contents…","프로젝트 내용 검색…"));
+                    let r=ui.add(editor);
+                    let changed=search.options(ui,gesture);
+                    (r,changed)
+                }).inner
+            }else{
+                (ui.add(editor.desired_width(f32::INFINITY).hint_text(tr("Search files…","파일 검색…"))),false)
+            };
+            if first||changed {
                 field.request_focus();
             }
-            if field.changed() {
-                self.results = if self.query.trim().encode_utf16().count() > 256
-                    || self.query.trim().to_lowercase().chars().count() > 256
-                {
-                    Results::TooLong
-                } else {
-                    Results::New
+            if field.changed() || changed {
+                let too_long=if self.content.is_some(){
+                    !self.query.trim().is_empty() && self.query.encode_utf16().count()>256
+                }else{
+                    self.query.trim().encode_utf16().count()>256 || self.query.trim().to_lowercase().chars().count()>256
                 };
+                self.results = if too_long { Results::TooLong } else { Results::New };
                 self.ready_at = ctx.input(|i| i.time) + 0.120;
                 self.cursor = 0;
                 self.press = None;
@@ -364,7 +398,10 @@ impl Page {
                     .selectable(false)
                     .truncate(),
             );
-            let message = match &self.results {
+            let message = if let Some(search)=&self.content{
+                search.status(ui,&self.results,self.query.trim().is_empty());
+                ""
+            }else{match &self.results {
                 Results::New | Results::Loading(_) if self.query.trim().is_empty() => {
                     tr("Indexing workspace files…", "작업 공간 파일을 정리하는 중…")
                 }
@@ -383,8 +420,8 @@ impl Page {
                     tr("No matching files.", "일치하는 파일이 없습니다.")
                 }
                 _ => "",
-            };
-            let height = (h * 0.90 - top - 130.).clamp(55., 290.);
+            }};
+            let height = (h * 0.90 - top - if self.content.is_some(){156.}else{130.}).clamp(55.,290.);
             let revision = match &self.results {
                 Results::Ready(n, _) => Some(*n),
                 _ => None,
@@ -396,8 +433,8 @@ impl Page {
             egui::ScrollArea::vertical()
                 .id_salt(("file-results", self.scope, revision))
                 .max_height(height)
-                .min_scrolled_height(55.)
-                .auto_shrink([false, true])
+                .min_scrolled_height(if self.content.is_some(){height}else{55.})
+                .auto_shrink([false, self.content.is_none()])
                 .show(ui, |ui| {
                     if !message.is_empty() {
                         theme::caption(ui, message);
@@ -420,7 +457,9 @@ impl Page {
                             _ => {}
                         }
                     }
-                    for (index, item) in items.iter().enumerate() {
+                    let limit=self.content.as_mut().map_or(len,|search|search.window(self.cursor,len));
+                    if self.content.is_some(){ui.spacing_mut().item_spacing.y=0.;}
+                    for (index, item) in items.iter().take(limit).enumerate() {
                         let active = self.cursor == index;
                         let r = ui
                             .scope_builder(
@@ -431,6 +470,7 @@ impl Page {
                                     index,
                                 )),
                                 |ui| {
+                                    if let Some(hit)=&item.hit {return hit.show(ui,item,active);}
                                     super::recent::item_row(
                                         ui,
                                         &item.path[item.name..],
@@ -449,6 +489,9 @@ impl Page {
                         }
                         if !armed || !visible || !r.enabled() {
                             continue;
+                        }
+                        if item.hit.is_some() && gesture==Gesture::Quiet && r.hovered() && ctx.input(|i| !i.pointer.any_down() && i.pointer.delta()!=egui::Vec2::ZERO){
+                            self.cursor=index;
                         }
                         let held = r.is_pointer_button_down_on();
                         if held
@@ -470,6 +513,7 @@ impl Page {
                             action = Action::Open(index);
                         }
                     }
+                    if let Some(search)=&mut self.content{search.more(ui,len);}
                 });
             ui.separator();
             ui.horizontal_wrapped(|ui| {
@@ -483,6 +527,7 @@ impl Page {
         }
         if !ime
             && matches!(self.results, Results::New)
+            && (self.content.is_none() || !self.query.trim().is_empty())
             && ctx.input(|i| !i.raw.events.iter().any(|e| matches!(e, Event::Ime(_))))
         {
             let remaining = self.ready_at - ctx.input(|i| i.time);
@@ -527,7 +572,12 @@ impl App {
             && !self
                 .shortcut_binding(key, mods, false, ctx.wants_keyboard_input())
                 .active
-                .is_some_and(|b| b["command"] == "filePicker.toggle")
+                .is_some_and(|b| {
+                    self.commands
+                        .files
+                        .as_ref()
+                        .is_some_and(|page| b["command"] == page.command())
+                })
         {
             return;
         }
@@ -540,8 +590,7 @@ impl App {
                 page.clear(ctx);
                 self.commands.auto_focus = true;
                 if page.parent {
-                    self.commands.highlighted =
-                        Some(super::PaletteTarget::Command("filePicker.toggle"));
+                    self.commands.highlighted = Some(super::PaletteTarget::Command(page.command()));
                 }
             }
         } else {
@@ -549,7 +598,7 @@ impl App {
         }
         ctx.request_repaint();
     }
-    pub(super) fn open_file_picker(&mut self, ctx: &Context, parent: bool) {
+    pub(super) fn open_file_picker(&mut self, ctx: &Context, parent: bool, command: &str) {
         if self.tools.dirty() {
             self.error = Some(
                 tr(
@@ -574,6 +623,7 @@ impl App {
         }
         let mut page = Page::new(scope, ctx, sequence);
         page.parent = parent;
+        page.content = (command == "projectSearch.toggle").then(content::Search::default);
         self.commands.files = Some(page);
         ctx.request_repaint();
     }
@@ -625,13 +675,16 @@ impl App {
         }
         match action {
             Action::Search => {
-                self.load(
-                    Job::FilePicker,
-                    "projects.searchEntries",
-                    json!({
-                        "cwd":self.cwd(),"query":page.query.trim(),"kind":"file","limit":LIMIT
-                    }),
-                );
+                if let Some(search) = &page.content {
+                    self.load(
+                        Job::FilePicker,
+                        "projects.searchContents",
+                        search.request(&self.cwd(), &page.query),
+                    );
+                } else {
+                    self.load(Job::FilePicker,"projects.searchEntries",
+                        json!({"cwd":self.cwd(),"query":page.query.trim(),"kind":"file","limit":LIMIT}));
+                }
                 page.results = Results::Loading(self.jobs.last_issued());
                 ctx.request_repaint();
             }
@@ -643,7 +696,7 @@ impl App {
                     && !self.jobs.busy(Job::FilePicker)
                     && let Some(item) = items.get(index)
                 {
-                    self.open_picked_file(&item.path);
+                    self.open_picked_file(&item.path, item.hit.as_ref().map(|hit| hit.line));
                 }
                 return;
             }
@@ -726,6 +779,52 @@ mod tests {
         );
         assert!(out.platform_output.commands.is_empty());
         action
+    }
+
+    #[test]
+    fn moving_between_results_does_not_move_a_mid_query_insertion_point() {
+        for (q, next) in [("ui", "uXi"), ("자료", "자X료")] {
+            let ctx = Context::default();
+            let mut page = Page::new(Id::new("A"), &ctx, 7);
+            frame(&ctx, &mut page, 0., vec![]);
+            frame(&ctx, &mut page, 0.1, vec![Event::Text(q.into())]);
+            assert_eq!(page.query, q);
+            page.results = Results::Loading(2);
+            page.receive(2,Ok(json!({"entries":[{"kind":"file","path":"ui.rs"},{"kind":"file","path":"ui.md"}]})));
+            frame(&ctx, &mut page, 0.2, vec![]);
+            frame(&ctx, &mut page, 0.3, vec![key(Key::ArrowLeft, true)]);
+            frame(&ctx, &mut page, 0.4, vec![key(Key::ArrowLeft, false)]);
+            let caret = || {
+                TextEdit::load_state(&ctx, Id::new(("file-picker-field", ctx.viewport_id())))
+                    .unwrap()
+                    .cursor
+                    .char_range()
+                    .unwrap()
+            };
+            let before = caret();
+            assert_eq!(before.primary.index, 1);
+            for (n, (k, down, index)) in [
+                (Key::ArrowUp, true, 1),
+                (Key::ArrowUp, true, 0),
+                (Key::ArrowUp, false, 0),
+                (Key::ArrowDown, true, 1),
+                (Key::ArrowDown, false, 1),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert!(matches!(
+                    frame(&ctx, &mut page, 0.5 + 0.1 * n as f64, vec![key(k, down)]),
+                    Action::None
+                ));
+                assert_eq!(page.cursor, index);
+                assert_eq!(caret(), before);
+            }
+            frame(&ctx, &mut page, 1.1, vec![Event::Text("X".into())]);
+            assert_eq!(page.query, next);
+            assert!(matches!(page.results, Results::New));
+            assert_eq!(page.cursor, 0);
+        }
     }
 
     #[test]

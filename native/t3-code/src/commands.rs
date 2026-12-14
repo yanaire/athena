@@ -984,7 +984,12 @@ impl App {
             && new_thread::cancel_mixed(ctx, |key, mods| {
                 self.shortcut_binding(key, mods, requires_modifier, editable)
                     .active
-                    .is_some_and(|b| matches!(s(b, "command"), "chat.new" | "filePicker.toggle"))
+                    .is_some_and(|b| {
+                        matches!(
+                            s(b, "command"),
+                            "chat.new" | "filePicker.toggle" | "projectSearch.toggle"
+                        )
+                    })
             })
         {
             return;
@@ -1186,9 +1191,9 @@ impl App {
                 ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
             }
-            if command.as_deref() == Some("filePicker.toggle") {
+            if let Some(cmd @ ("filePicker.toggle" | "projectSearch.toggle")) = command.as_deref() {
                 if single_key && !repeat && appearance::clean_chord(ctx) {
-                    self.open_file_picker(ctx, false);
+                    self.open_file_picker(ctx, false, cmd);
                 }
                 ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
@@ -1396,11 +1401,7 @@ impl App {
             "diagnostics.open"=>self.open_settings(5),
             "appearance.cycle"=>self.commands.appearance_notice=Some(appearance::cycle(ctx,&mut self.settings.prefs.theme)),
             "chat.find"=>self.commands.open_find(ctx,self.find_visit()),
-            "filePicker.toggle"=>self.open_file_picker(ctx,true),
-            "projectSearch.toggle"=>{
-                self.tools.panel=Panel::Files;
-                self.file_search(true);
-            }
+            "filePicker.toggle" | "projectSearch.toggle" =>self.open_file_picker(ctx,true,cmd),
             "navigation.back" if self.forge.open()=>self.forge_back(),
             "navigation.back"=>self.history(true),
             "navigation.forward"=>self.history(false),
@@ -1659,7 +1660,7 @@ impl Commands {
             && matches!(
                 self.highlighted,
                 Some(PaletteTarget::Command(
-                    "appearance.cycle" | "filePicker.toggle"
+                    "appearance.cycle" | "filePicker.toggle" | "projectSearch.toggle"
                 ))
             );
 
@@ -1813,7 +1814,9 @@ impl Commands {
                         key,
                         PaletteTarget::NewThreadIn(_)
                             | PaletteTarget::Appearance(_)
-                            | PaletteTarget::Command("appearance.cycle" | "filePicker.toggle")
+                            | PaletteTarget::Command(
+                                "appearance.cycle" | "filePicker.toggle" | "projectSearch.toggle"
+                            )
                     ) && (!activation || reset || !visible || back)
                     {
                         continue;

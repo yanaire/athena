@@ -224,7 +224,10 @@ impl App {
 pub(crate) fn visible_find_text(item: &Value) -> Option<std::borrow::Cow<'_, str>> {
     match s(item, "type") {
         "user_message" if user_message::plain(item) => Some(s(item, "text").into()),
-        "assistant_message" => crate::markdown::reply_text(s(item, "text")),
+        "assistant_message" => crate::markdown::answer_text(
+            s(item, "text"),
+            item["streaming"] == false && item["status"] == "completed",
+        ),
         "proposed_plan" if item["status"] == "completed" && item["streaming"] == false => {
             crate::markdown::plan::searchable(s(item, "markdown"))
         }

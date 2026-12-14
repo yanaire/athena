@@ -325,6 +325,31 @@ pub(crate) fn project_name(project: &Value) -> &str {
     }
 }
 
+/// The folder + button names the same project on hover and keyboard focus.
+/// Do not expand a fallback, a path, or an unbounded title into a tooltip.
+pub(crate) fn project_add_label(project: &Value) -> String {
+    let name = project_name(project);
+    let title = s(project, "title");
+    let id = s(project, "id").trim();
+    if project["isScratch"] == true
+        || id.is_empty()
+        || name.eq_ignore_ascii_case(id)
+        || title.len() > 256
+        || title.trim() != name
+        || !name.chars().any(char::is_alphanumeric)
+        || !title
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -_.+()[]&'·".contains(c))
+    {
+        return tr("New thread here", "여기에 대화 추가").to_owned();
+    }
+    if crate::locale::is_ko() {
+        format!("{name}에 대화 추가")
+    } else {
+        format!("New thread in {name}")
+    }
+}
+
 fn initials(name: &str) -> String {
     let mut words = name
         .split(|c: char| !c.is_alphanumeric())
@@ -520,6 +545,47 @@ mod tests {
             assert_eq!(seen, if expect { 2 } else { 0 });
         }
     }
+    #[test]
+    fn folder_add_label_uses_only_the_visible_project_title() {
+        use crate::locale::{Language, activate};
+        let label = |title: &str| {
+            project_add_label(&json!({"id":"internal", "title":title, "workspaceRoot":"/private"}))
+        };
+        for (language, expected, generic) in [
+            (
+                Language::English,
+                "New thread in Lab · 분석-2",
+                "New thread here",
+            ),
+            (
+                Language::Korean,
+                "Lab · 분석-2에 대화 추가",
+                "여기에 대화 추가",
+            ),
+        ] {
+            activate(language);
+            assert_eq!(label(" Lab · 분석-2 "), expected);
+            assert_eq!(
+                project_add_label(&json!({"id":"scratch","title":"Lab","isScratch":true})),
+                generic
+            );
+            for bad in [
+                "",
+                "internal",
+                " INTERNAL ",
+                "/private",
+                r"C:\private",
+                "C:private",
+                "\tLab",
+                "line\nbreak",
+                "Lab\u{202e}title",
+                &"x".repeat(257),
+            ] {
+                assert_eq!(label(bad), generic);
+            }
+        }
+    }
+
     #[test]
     fn monogram_uses_label_not_path_or_server_keys() {
         crate::locale::activate(crate::locale::Language::Korean);

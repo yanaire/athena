@@ -24,6 +24,7 @@ pub(super) struct Layout<'a> {
     pub branch_source: Option<&'a App>,
     pub now: i64,
     search: bool,
+    pub(super) inline_search: bool,
     environment: &'a str,
     portable: bool,
     provider: Option<Badge>,
@@ -78,6 +79,7 @@ impl<'a> Layout<'a> {
             now,
             branch_source: None,
             search,
+            inline_search: false,
             provider: None,
             environment: "",
             portable: false,
@@ -139,6 +141,7 @@ pub(super) struct Details<'a> {
     pub project: &'a str,
     pub unsent: bool,
     project_pin: bool,
+    inline_search: bool,
     pub description: String,
     pub links: String,
     top: String,
@@ -223,6 +226,22 @@ impl<'a> Details<'a> {
             .join("\n");
         Self {
             project: layout.project,
+            inline_search: layout.inline_search
+                && layout.search
+                && layout.local
+                && caption.is_empty()
+                && matches!(s(t, "status"), "idle" | "completed")
+                && t.get("archivedAt").is_some_and(Value::is_null)
+                && t.get("activeRunId").is_some_and(Value::is_null)
+                && t["pendingRuntimeRequest"].is_null()
+                && ["pendingGuestMessageCount", "runningSubagentCount"]
+                    .iter()
+                    .all(|k| t[*k].is_null() || t[*k] == 0)
+                && t["handoff"].is_null()
+                && t["guestShare"].is_null()
+                && !awareness::unread(t)
+                && t.get("tags")
+                    .is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty)),
             unsent: layout.unsent && t["archivedAt"].is_null(),
             project_pin: layout.local
                 && !layout.search
@@ -295,6 +314,33 @@ fn keycap(p: &egui::Painter, slot: Rect, key: egui::KeyboardShortcut) -> Option<
     Some(rect.left())
 }
 
+pub(super) const FULL_HEIGHT: f32 = 60.;
+
+// Fit the entire project, title and timestamp using the same Inter/CJK
+// layout as line(). Reserve both title weights so selection cannot move a hit.
+fn inline_offset(ui: &Ui, card: &Details<'_>, title: &str) -> Option<f32> {
+    if !card.inline_search
+        || !card.links.is_empty()
+        || card.top.is_empty()
+        || card.project == tr("Project", "프로젝트")
+        || card.project == tr("No project", "프로젝트 없음")
+        || [card.project, title]
+            .iter()
+            .any(|s| s.len() > 256 || s.contains(char::is_control))
+    {
+        return None;
+    }
+    let p = ui.painter();
+    let width =
+        |face: Face, text: &str| p.layout_job(face.job(p, text, muted())).size().x.ceil() + 2.;
+    let offset = width(Face::Small(false), card.project) + 10.;
+    let title_width = width(Face::Title(false), title).max(width(Face::Title(true), title));
+    let time_width = width(Face::Small(false), &card.top).max(32.);
+    // Outer gutters, monogram, separator before the time, right inset.
+    let total = 20. + 23. + offset + title_width + 6. + time_width + 1.;
+    (total <= ui.available_width()).then_some(offset)
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     active: bool,
@@ -308,10 +354,18 @@ pub(super) fn show(
         || !card.links.is_empty()
         || !card.environment.is_empty()
         || card.provider.is_some();
-    let height = if footer { 78. } else { 60. };
+    let offset = if ic == Icon::Chat && row.dot.is_none() && row.workers == 0 {
+        inline_offset(ui, card, title)
+    } else {
+        None
+    };
+    let lift = if offset.is_some() { 24. } else { 0. };
+    let height = (if footer { 78. } else { FULL_HEIGHT }) - lift;
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
-    // The 78 pt expanded row starts every 83 pt, including the separator gap.
-    ui.add_space((5. - ui.spacing().item_spacing.y).max(0.));
+    if offset.is_none() {
+        // The outer search scope adds its own spacing after this 5pt gap.
+        ui.add_space((5. - ui.spacing().item_spacing.y).max(0.));
+    }
     let r = ui.interact(rect, row.id, Sense::click());
     let pinned = card.project_pin && ic == Icon::Pin;
     r.widget_info(|| {
@@ -427,9 +481,15 @@ pub(super) fn show(
         header.min.x += 18.;
     }
     line(&p, header, card.project, Face::Small(false), label, false);
+    let title_area = if let Some(dx) = offset {
+        header.min.x += dx;
+        header
+    } else {
+        band(32., 20.)
+    };
     line(
         &p,
-        band(32., 20.),
+        title_area,
         title,
         Face::Title(active),
         if active || r.hovered() || r.has_focus() {
@@ -440,7 +500,7 @@ pub(super) fn show(
         false,
     );
     if footer {
-        let mut bottom = band(54., 16.);
+        let mut bottom = band(54. - lift, 16.);
         if !card.links.is_empty() {
             let mut area = bottom;
             if row.workers > 0 {

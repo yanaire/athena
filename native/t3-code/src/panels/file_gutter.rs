@@ -56,6 +56,104 @@ pub(super) fn paint(ui: &Ui, edit: &TextEditOutput, mut column: Rect, height: f3
     }
 }
 
+// Reserve the tint before TextEdit draws so its cursor and selection are
+// never covered. Keep the existing painter clipping for horizontal scroll.
+pub(super) fn show(
+    ui: &mut Ui,
+    editor: egui::TextEdit<'_>,
+    gutter: Option<Rect>,
+    requested: Option<u64>,
+    complete: bool,
+) -> (TextEditOutput, Rect) {
+    let id = ui.make_persistent_id("project-file-revealed-row");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let old = ui
+        .data(|d| d.get_temp::<(egui::Id, u64, u64)>(id))
+        .filter(|(_, last, _)| last.checked_add(1) == Some(pass));
+    let pending = requested.or_else(|| old.map(|(_, _, line)| line));
+    let clip = ui.clip_rect();
+    let paint = ui.painter().clone();
+    let layers = pending.filter(|n| complete && *n != 0).map(|n| {
+        (
+            n,
+            paint.add(egui::Shape::Noop),
+            gutter.map(|column| (column, paint.add(egui::Shape::Noop))),
+        )
+    });
+    if let Some(column) = gutter {
+        let mut body = clip;
+        body.min.x = body.left().max(column.right());
+        ui.set_clip_rect(body);
+    }
+    let edit = editor.show(ui);
+    // Only the line, editor ID and previous pass survive. Never retain text,
+    // paths or layout. An edit, a new read, find navigation or leaving the
+    // pane retires the highlight; an offscreen target can scroll back in.
+    if let Some((n, body, column)) = layers
+        && !edit.response.changed()
+        && (requested.is_some() || old.is_some_and(|(owner, _, _)| owner == edit.response.id))
+        && let Some((top, bottom)) = span(&edit.galley, n)
+    {
+        ui.data_mut(|d| d.insert_temp(id, (edit.response.id, pass, n)));
+        let top = (edit.galley_pos.y + top)
+            .max(edit.text_clip_rect.top())
+            .max(clip.top());
+        let bottom = (edit.galley_pos.y + bottom)
+            .min(edit.text_clip_rect.bottom())
+            .min(clip.bottom());
+        let band = |rect: Rect| {
+            Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), bottom)).intersect(rect)
+        };
+        let row = band(edit.text_clip_rect.intersect(ui.clip_rect()));
+        if row.is_positive() {
+            paint.set(
+                body,
+                egui::Shape::rect_filled(row, 0., crate::theme::pale_overlay()),
+            );
+        }
+        if let Some((column, index)) = column {
+            let number = band(column.intersect(clip));
+            if number.is_positive() {
+                paint.set(
+                    index,
+                    egui::Shape::rect_filled(
+                        number,
+                        0.,
+                        crate::theme::accent().gamma_multiply(if ui.visuals().dark_mode {
+                            0.32
+                        } else {
+                            0.2
+                        }),
+                    ),
+                );
+            }
+        }
+    } else if old.is_some() {
+        ui.data_mut(|d| d.remove::<(egui::Id, u64, u64)>(id));
+    }
+    (edit, clip)
+}
+
+fn span(galley: &egui::Galley, target: u64) -> Option<(f32, f32)> {
+    let mut number = 1;
+    let mut start = None;
+    let mut end = 0.;
+    for row in &galley.rows {
+        if number == target {
+            start.get_or_insert(row.pos.y);
+            end = row.pos.y + row.size.y;
+            if row.ends_with_newline {
+                break;
+            }
+        }
+        number += u64::from(row.ends_with_newline);
+    }
+    start.map(|top| (top, end))
+}
+
+#[cfg(test)]
+mod reveal_tests;
+
 #[cfg(test)]
 mod tests {
     use super::super::Tools;

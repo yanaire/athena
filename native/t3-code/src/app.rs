@@ -1068,21 +1068,15 @@ impl App {
                                 button(ui, Icon::Plus, "", false)
                             })
                             .inner;
+                        let label = chrome::paint::project_add_label(project);
                         add.widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::WidgetType::Button,
                                 add.enabled(),
-                                if crate::locale::is_ko() {
-                                    format!("{name}에 대화 추가")
-                                } else {
-                                    format!("New thread in {name}")
-                                },
+                                &label,
                             )
                         });
-                        if add
-                            .on_hover_text(crate::locale::tr("New thread here", "여기에 대화 추가"))
-                            .clicked()
-                        {
+                        if add.on_hover_text(label).clicked() {
                             self.create(pid.into());
                         }
                     });

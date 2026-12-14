@@ -5,6 +5,7 @@ use crate::commands::find::Mark;
 
 mod copy;
 mod fold;
+mod literal;
 
 #[derive(Clone, Copy)]
 pub(super) struct Visit<'a> {
@@ -112,6 +113,15 @@ pub(super) fn bubble(
             })
             .map(|id| id.with(visit.environment));
         bubble.show(ui, |ui| {
+            if owner.is_some()
+                && !mark.active()
+                && !soft_wrapped
+                && item["streaming"] != true
+                && item["delivery"] != "async"
+                && literal::show(ui, &body)
+            {
+                return;
+            }
             fold::show(
                 ui,
                 body,

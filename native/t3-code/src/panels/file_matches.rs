@@ -128,7 +128,7 @@ impl Listing {
 }
 
 impl App {
-    pub(crate) fn open_picked_file(&mut self, path: &str) {
+    pub(crate) fn open_picked_file(&mut self, path: &str, line: Option<u64>) {
         if self.tools.dirty()
             || self.tools.saving.is_some()
             || self.jobs.busy(Job::Read)
@@ -138,15 +138,23 @@ impl App {
         }
         self.tools.panel = Panel::Files;
         self.tools.focus_search = false;
-        if self.tools.file == path && self.owns_file() {
+        if self.tools.file == path
+            && self.owns_file()
+            && (line.is_none()
+                || self
+                    .tools
+                    .file_owner
+                    .as_ref()
+                    .is_some_and(|owner| owner.access_at_read == self.jobs.provider_clock().1))
+        {
+            // A second reveal of the same loaded document should not discard
+            // the editor or its Undo history. The next frame consumes the line.
+            if line.is_some() {
+                self.tools.line = line;
+            }
             return;
         }
-        self.tools.line = None;
-        self.load(
-            Job::Read,
-            "projects.readFile",
-            serde_json::json!({"cwd":self.cwd(),"relativePath":path}),
-        );
+        self.read_panel_file(path, line);
     }
 
     pub(super) fn owns_file_rows(&self) -> bool {

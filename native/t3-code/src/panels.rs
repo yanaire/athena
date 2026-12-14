@@ -85,7 +85,7 @@ pub struct Tools {
 // Save are independent, and the checkout can change without a switch.
 struct FileScope {
     generation: u64,
-    // Only Copy contents and the visible Files list consult this clock.
+    // Check the latest access before copying, picking an entry, or reusing a document.
     access_at_read: u64,
     environment: String,
     project: String,
@@ -179,15 +179,13 @@ impl Tools {
             if self.no_wrap {
                 editor = editor.layouter(&mut no_wrap);
             }
-            // The gutter is fixed in screen space, including during horizontal scrolling.
-            // Clip the editor's hit rect, text, selection and search mark together.
-            let clip = ui.clip_rect();
-            if let Some(column) = gutter {
-                let mut body = clip;
-                body.min.x = body.left().max(column.right());
-                ui.set_clip_rect(body);
-            }
-            let edit = editor.show(ui);
+            let (edit, clip) = file_gutter::show(
+                ui,
+                editor,
+                gutter,
+                line,
+                self.file_owner.is_some() && !self.preview && !self.file_find.revealing(),
+            );
             let follow =
                 self.file_owner.is_some() && !(fresh || jump || self.toggle_wrap || self.preview);
             self.file_caret.observe(ui, &edit, viewport, follow);
@@ -334,24 +332,6 @@ impl App {
         if panel == Panel::Diff && self.begin_repository_restore() {
             return;
         }
-        self.load_panel();
-    }
-
-    pub fn file_search(&mut self, content: bool) {
-        if self.tools.dirty() {
-            self.error = Some(
-                crate::locale::tr(
-                    "Save your edited file first.",
-                    "편집 중인 파일을 먼저 저장해 주세요.",
-                )
-                .into(),
-            );
-            return;
-        }
-        self.tools.leave_file();
-        self.tools.search.clear();
-        self.tools.content_search = content;
-        self.tools.focus_search = true;
         self.load_panel();
     }
 
@@ -710,6 +690,7 @@ impl App {
         if self.tools.panel != Panel::Files {
             self.tools.file_copy = None;
             self.tools.opening = None;
+            self.tools.line = None;
         }
     }
 

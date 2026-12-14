@@ -10,7 +10,7 @@ pub(in crate::inbox) enum Face {
 }
 
 impl Face {
-    pub(super) fn job(self, p: &Painter, label: &str, color: Color32) -> LayoutJob {
+    pub(in crate::inbox) fn job(self, p: &Painter, label: &str, color: Color32) -> LayoutJob {
         let (size, medium, height, tracking) = match self {
             Self::Brand => (14., true, 20., -0.35),
             Self::Title(medium) => (14., medium, 20., 0.),
