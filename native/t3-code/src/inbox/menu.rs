@@ -129,7 +129,7 @@ impl App {
         self.results = data;
     }
 
-    fn inbox_choices(&self, ctx: &Context, row: &Value) -> Option<(Id, Choices)> {
+    pub(super) fn inbox_choices(&self, ctx: &Context, row: &Value) -> Option<(Id, Choices)> {
         if self.hidden
             || self.pending_sync
             || !self.settings.thread_snapshot_ready()

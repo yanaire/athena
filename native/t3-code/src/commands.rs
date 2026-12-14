@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 mod alternate;
 mod appearance;
+mod appearance_menu;
 pub(crate) mod areas;
 mod binding_labels;
 mod favorites;
@@ -203,6 +204,7 @@ fn palette_actions(query: &str, forge: bool) -> impl Iterator<Item = (&'static s
             (en, ko)
         };
         let matches = query.is_empty()
+            || (id == "appearance.cycle" && appearance_menu::matches(&query))
             || [id, en, ko]
                 .iter()
                 .any(|s| s.to_lowercase().contains(&query));
@@ -242,6 +244,7 @@ struct PaletteVisit {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum PaletteTarget {
     Command(&'static str),
+    Appearance(&'static str),
     NewThreadIn(egui::Id),
     Thread {
         project: String,
@@ -270,6 +273,11 @@ impl PaletteVisit {
     ) -> Vec<(PaletteTarget, PaletteLabel<'a>)> {
         let mut entries = Vec::new();
         for (cmd, title) in palette_actions(query, forge) {
+            let title = if cmd == "appearance.cycle" {
+                tr("Change appearance", "화면 모드 변경")
+            } else {
+                title
+            };
             // egui-winit turns even Mod+Shift+C into Event::Copy. Do not
             // advertise that inherited chord as a working PR action.
             if forge && cmd == "thread.copyReference" {
@@ -415,6 +423,7 @@ impl PermissionRequest {
 #[derive(Default)]
 pub struct Commands {
     appearance_notice: Option<appearance::Notice>,
+    appearance_page: Option<appearance_menu::Page>,
     settle: settle::Guard,
     stop: settle::Guard,
     copy_pr: settle::Guard,
@@ -1455,13 +1464,22 @@ impl App {
         } else if self.commands.palette {
             let visit = self.palette_visit();
             let project_offer = self.palette_project_offer(ctx);
-            if let Some(target) =
-                self.commands
-                    .palette_window(ctx, &visit, &self.config, &self.shell, project_offer)
-                && self.palette_visit() == visit
+            if let Some(target) = self.commands.palette_window(
+                ctx,
+                &visit,
+                &self.config,
+                &self.shell,
+                project_offer,
+                &self.settings.prefs.theme,
+            ) && self.palette_visit() == visit
             {
                 match target {
                     PaletteTarget::NewThreadIn(stamp) => self.open_palette_projects(ctx, stamp),
+                    PaletteTarget::Appearance(mode) => {
+                        self.settings.prefs.theme = mode.into();
+                        self.commands.appearance_notice = None;
+                        ctx.request_repaint();
+                    }
                     PaletteTarget::Command("thread.copyReference")
                         if self.commands.forge_palette != self.forge.open() => {}
                     PaletteTarget::Command("composer.mode") => {
@@ -1545,6 +1563,7 @@ impl App {
 impl Commands {
     fn open_palette(&mut self, visit: PaletteVisit, shell: &Value) {
         self.new_thread = None;
+        self.appearance_page = None;
         self.palette = true;
         self.picker.close();
         self.settle.open_palette();
@@ -1566,9 +1585,13 @@ impl Commands {
         config: &Value,
         shell: &Value,
         project_offer: Option<egui::Id>,
+        current_mode: &str,
     ) -> Option<PaletteTarget> {
         let sequence = shell["snapshotSequence"].as_u64();
         if self.palette_visit.as_ref() != Some(visit) || sequence < self.palette_sequence {
+            if let Some(page) = self.appearance_page.take() {
+                page.clear(ctx);
+            }
             self.palette = false;
             self.highlighted = None;
             return None;
@@ -1585,24 +1608,38 @@ impl Commands {
                 })
             });
         // Inspect the whole activation before the field consumes any keys.
-        let can_pick_project = project_offer.is_some() && new_thread::palette_activation(ctx);
+        let activation = new_thread::palette_activation(ctx);
+        let mut back = false;
+        let child = self.appearance_page.is_some();
+        let returning =
+            self.auto_focus && self.highlighted == Some(PaletteTarget::Command("appearance.cycle"));
+
         let modal = egui::Modal::new(egui::Id::new("command-palette")).show(ctx, |ui| {
             ui.set_width(515_f32.min(ctx.content_rect().width() - 100.));
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(tr(
-                        "Search commands, projects, and threads...",
-                        "명령, 대화, 프로젝트 검색",
-                    )),
-            );
+            let field = if let Some(page) = &self.appearance_page {
+                page.input(ui, &mut self.query, activation, &mut back)
+            } else {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(tr(
+                            "Search commands, projects, and threads...",
+                            "명령, 대화, 프로젝트 검색",
+                        )),
+                )
+            };
             let reset = self.auto_focus || field.changed();
             if self.auto_focus {
                 field.request_focus();
                 self.auto_focus = false;
             }
-            let mut entries = visit.results(&self.query, config, shell, self.forge_palette);
+            let mut entries = if child {
+                appearance_menu::options(&self.query, current_mode)
+            } else {
+                visit.results(&self.query, config, shell, self.forge_palette)
+            };
             if let Some(stamp) = project_offer
+                && !child
                 && visit.show_recent(&self.query)
                 && !self.forge_palette
             {
@@ -1632,7 +1669,7 @@ impl Commands {
             }
             // A disappearing choice remains disarmed until an explicit edit,
             // arrow or click. Never clamp it onto an unrelated row.
-            let mut cursor = if reset {
+            let mut cursor = if reset && !returning {
                 Some(0)
             } else {
                 entries
@@ -1648,86 +1685,122 @@ impl Commands {
             }
             self.highlighted = cursor.map(|i| entries[i].0.clone());
             let enter = !composing && !reset && ui.input(|i| i.key_pressed(Key::Enter));
-            egui::ScrollArea::vertical()
-                .max_height(370.)
-                .show(ui, |ui| {
-                    let mut heading = visit.show_recent(&self.query);
-                    for (i, (key, text)) in entries.iter().enumerate() {
-                        if heading && matches!(key, PaletteTarget::Thread { .. }) {
-                            recent::heading(ui);
-                            heading = false;
-                        }
-                        let active = cursor == Some(i);
-                        let icon = match key {
-                            PaletteTarget::Thread { .. } => Icon::Chat,
-                            PaletteTarget::NewThreadIn(_) => Icon::Folder,
-                            PaletteTarget::Command(_) => Icon::Arrow,
-                        };
-                        let guard = match key {
-                            PaletteTarget::Command("thread.copyReference")
-                                if self.forge_palette =>
-                            {
-                                Some(&mut self.copy_pr)
-                            }
-                            PaletteTarget::Command("thread.stop") => Some(&mut self.stop),
-                            PaletteTarget::Command("thread.settle") => Some(&mut self.settle),
-                            PaletteTarget::Command("thread.pin") => Some(&mut self.pin),
-                            PaletteTarget::Command("thread.archive") => Some(&mut self.archive),
-                            _ => None,
-                        };
-                        let response = ui
-                            .scope_builder(
-                                egui::UiBuilder::new().id(("palette-row", visit, key)),
-                                |ui| {
-                                    // Keep the row and keyboard cursor in place when the target expires.
-                                    if guard.as_ref().is_some_and(|g| !g.listed()) {
-                                        ui.disable();
-                                    }
-                                    match text {
-                                        PaletteLabel::Line(line) => row(ui, icon, line, active),
-                                        PaletteLabel::Recent { title, project } => {
-                                            recent::thread_row(ui, title, project, active)
-                                        }
-                                    }
-                                },
-                            )
-                            .inner;
-                        let visible = ui.clip_rect().contains(response.rect.center());
-                        if active && (previous != cursor || reset || (enter && !visible)) {
-                            response.scroll_to_me(None);
-                        }
-                        if !composing
-                            && response.is_pointer_button_down_on()
-                            && ui.input(|i| i.pointer.primary_pressed())
-                        {
-                            self.highlighted = Some(key.clone());
-                        }
-                        let clicked = response.clicked()
-                            && response.interact_pointer_pos().is_none_or(|pos| {
-                                (active || ui.input(|i| i.pointer.primary_pressed()))
-                                    && response.rect.contains(pos)
-                                    && ui.clip_rect().contains(pos)
-                            });
-                        if matches!(key, PaletteTarget::NewThreadIn(_))
-                            && (!can_pick_project || reset || !visible)
-                        {
-                            continue;
-                        }
-                        let picked = !composing && (clicked || (active && enter && visible));
-                        if guard.is_some_and(|g| !g.palette_pick(&response, picked)) {
-                            continue;
-                        }
-                        if picked {
-                            selected = Some(key.clone());
-                        }
+            // A filtered parent can leave only one row of available height
+            // in the centered modal. Reserve the three child rows together
+            // rather than making Dark invisible behind that old scroll clip.
+            let mut list = egui::ScrollArea::vertical().max_height(370.);
+            if child {
+                let rows = 3. * 34. + 2. * ui.spacing().item_spacing.y + 4.;
+                let room = (ctx.content_rect().height() - 100.).clamp(1., 370.);
+                list = list
+                    .id_salt("appearance-choices")
+                    .min_scrolled_height(rows.min(room));
+            }
+            list.show(ui, |ui| {
+                let mut heading = visit.show_recent(&self.query);
+                for (i, (key, text)) in entries.iter().enumerate() {
+                    if heading && matches!(key, PaletteTarget::Thread { .. }) {
+                        recent::heading(ui);
+                        heading = false;
                     }
-                });
+                    let active = cursor == Some(i);
+                    let icon = match key {
+                        PaletteTarget::Thread { .. } => Icon::Chat,
+                        PaletteTarget::NewThreadIn(_) => Icon::Folder,
+                        PaletteTarget::Command(_) | PaletteTarget::Appearance(_) => Icon::Arrow,
+                    };
+                    let guard = match key {
+                        PaletteTarget::Command("thread.copyReference") if self.forge_palette => {
+                            Some(&mut self.copy_pr)
+                        }
+                        PaletteTarget::Command("thread.stop") => Some(&mut self.stop),
+                        PaletteTarget::Command("thread.settle") => Some(&mut self.settle),
+                        PaletteTarget::Command("thread.pin") => Some(&mut self.pin),
+                        PaletteTarget::Command("thread.archive") => Some(&mut self.archive),
+                        _ => None,
+                    };
+                    let response = ui
+                        .scope_builder(
+                            egui::UiBuilder::new().id(("palette-row", visit, key)),
+                            |ui| {
+                                // Keep the row and keyboard cursor in place when the target expires.
+                                if guard.as_ref().is_some_and(|g| !g.listed()) {
+                                    ui.disable();
+                                }
+                                match text {
+                                    PaletteLabel::Line(line) => row(ui, icon, line, active),
+                                    PaletteLabel::Recent { title, project } => {
+                                        recent::thread_row(ui, title, project, active)
+                                    }
+                                }
+                            },
+                        )
+                        .inner;
+                    let visible = ui.clip_rect().contains(response.rect.center());
+                    if active && (previous != cursor || reset || (enter && !visible)) {
+                        response.scroll_to_me(None);
+                    }
+                    if !composing
+                        && response.is_pointer_button_down_on()
+                        && ui.input(|i| i.pointer.primary_pressed())
+                    {
+                        self.highlighted = Some(key.clone());
+                    }
+                    let clicked = response.clicked()
+                        && response.interact_pointer_pos().is_none_or(|pos| {
+                            (active || ui.input(|i| i.pointer.primary_pressed()))
+                                && response.rect.contains(pos)
+                                && ui.clip_rect().contains(pos)
+                        });
+                    if matches!(
+                        key,
+                        PaletteTarget::NewThreadIn(_)
+                            | PaletteTarget::Appearance(_)
+                            | PaletteTarget::Command("appearance.cycle")
+                    ) && (!activation || reset || !visible || back)
+                    {
+                        continue;
+                    }
+                    let picked = !composing && (clicked || (active && enter && visible));
+                    if guard.is_some_and(|g| !g.palette_pick(&response, picked)) {
+                        continue;
+                    }
+                    if picked {
+                        selected = Some(key.clone());
+                    }
+                }
+            });
         });
         if modal.should_close() {
             selected = None;
             self.palette = false;
         }
+        if self.palette
+            && !composing
+            && back
+            && let Some(page) = self.appearance_page.take()
+        {
+            page.clear(ctx);
+            self.query = page.parent;
+            self.highlighted = Some(PaletteTarget::Command("appearance.cycle"));
+            self.auto_focus = true;
+            ctx.request_repaint();
+            return None;
+        }
+        if self.palette && selected == Some(PaletteTarget::Command("appearance.cycle")) {
+            self.appearance_page = Some(appearance_menu::Page::new(
+                ctx,
+                std::mem::take(&mut self.query),
+            ));
+            self.highlighted = None;
+            self.auto_focus = true;
+            ctx.request_repaint();
+            return None;
+        }
         if !self.palette || selected.is_some() {
+            if let Some(page) = self.appearance_page.take() {
+                page.clear(ctx);
+            }
             self.palette = false;
             self.highlighted = None;
         }
@@ -1814,6 +1887,7 @@ mod palette_tests {
                             &Value::Null,
                             &self.shell,
                             self.project_offer,
+                            "system",
                         )
                     {
                         self.chosen.push(choice);
@@ -1858,6 +1932,102 @@ mod palette_tests {
                 "{:?}",
                 self.chosen
             );
+        }
+    }
+
+    fn open_modes() -> Menu {
+        let mut m = Menu::new();
+        m.commands.open_palette(m.visit.clone(), &m.shell);
+        m.commands.query = "appearance.cycle".into();
+        for _ in 0..6 {
+            m.frame(vec![]);
+        }
+        assert_eq!(
+            m.commands.highlighted,
+            Some(PaletteTarget::Command("appearance.cycle"))
+        );
+        m.frame(vec![key(Key::Enter)]);
+        assert!(m.commands.appearance_page.is_some() && m.chosen.is_empty());
+        assert!(m.commands.query.is_empty());
+        // Holding Enter on the old row must not select the first child.
+        for _ in 0..4 {
+            m.frame(vec![key(Key::Enter)]);
+        }
+        assert!(m.chosen.is_empty());
+        let mut release = key(Key::Enter);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        m.frame(vec![release]);
+        m.frame(vec![]);
+        let child = egui::Id::new(("palette-appearance-input", m.ctx.viewport_id()));
+        assert!(m.ctx.memory(|f| f.has_focus(child)));
+        m
+    }
+
+    #[test]
+    fn appearance_is_a_submenu_and_requires_an_independent_choice() {
+        for (k, expected) in [
+            (None, "system"),
+            (Some(Key::ArrowDown), "light"),
+            (Some(Key::ArrowUp), "dark"),
+        ] {
+            let mut m = open_modes();
+            if let Some(k) = k {
+                m.frame(vec![key(k)]);
+            }
+            m.frame(vec![key(Key::Enter)]);
+            assert_eq!(m.chosen, [PaletteTarget::Appearance(expected)]);
+            assert!(!m.commands.palette && m.commands.appearance_page.is_none());
+        }
+    }
+
+    #[test]
+    fn appearance_back_and_stale_visits_do_not_apply_the_selected_mode() {
+        let mut m = open_modes();
+        m.frame(vec![key(Key::Backspace)]);
+        m.frame(vec![]);
+        assert!(m.commands.palette && m.commands.appearance_page.is_none());
+        assert_eq!(m.commands.query, "appearance.cycle");
+        assert_eq!(
+            m.commands.highlighted,
+            Some(PaletteTarget::Command("appearance.cycle"))
+        );
+        assert!(m.chosen.is_empty());
+        for swap in 0..4 {
+            let mut m = open_modes();
+            match swap {
+                0 => m.visit.generation += 1,
+                1 => m.shell["snapshotSequence"] = json!(9),
+                2 => m.visit.thread = "other".into(),
+                _ => m.visit.clock.1 += 1,
+            }
+            m.frame(vec![key(Key::Enter)]);
+            assert!(!m.commands.palette && m.commands.appearance_page.is_none());
+            assert!(m.chosen.is_empty());
+        }
+    }
+
+    #[test]
+    fn appearance_choices_have_their_own_filter_and_preserve_the_chosen_mode() {
+        for (q, expected) in [("dark", "dark"), ("라이트", "light"), ("시스템", "system")] {
+            let mut m = open_modes();
+            m.frame(vec![Event::Paste(q.into())]);
+            m.frame(vec![]);
+            assert_eq!(
+                m.commands.highlighted,
+                Some(PaletteTarget::Appearance(expected))
+            );
+            m.frame(vec![key(Key::Enter)]);
+            assert_eq!(m.chosen, [PaletteTarget::Appearance(expected)]);
+        }
+        for mixed in [
+            vec![key(Key::Enter), key(Key::ArrowDown)],
+            vec![key(Key::Enter), Event::Ime(ImeEvent::Commit("검".into()))],
+        ] {
+            let mut m = open_modes();
+            m.frame(mixed);
+            assert!(m.chosen.is_empty() && m.commands.palette);
         }
     }
 

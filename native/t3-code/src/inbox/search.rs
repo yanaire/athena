@@ -5,10 +5,19 @@ use egui::{Context, Event, Id, Key, Response, Ui};
 
 mod projects;
 
+// Presentation only. Never use this marker to accept or activate a result.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notice {
+    Pending(u64),
+    Failed,
+    Confirmed,
+}
+
 #[derive(Default)]
 pub(super) struct Search {
     // Read-only provenance can survive opening a hit. A menu mutation cannot.
     source: Option<(Id, u64)>,
+    notice: Option<(Id, Notice)>,
     field: Option<(Id, u64)>,
     shown: Option<Id>,
     active: Option<Id>,
@@ -26,7 +35,46 @@ fn key(row: &Value) -> Id {
 }
 
 impl Search {
+    fn failed(&mut self, owner: Id, serial: u64) {
+        if self.notice == Some((owner, Notice::Pending(serial))) {
+            self.notice = Some((owner, Notice::Failed));
+        }
+    }
+
+    fn confirmed(&self, serial: Option<u64>) -> Option<(Id, Notice)> {
+        match self.notice {
+            Some((owner, Notice::Pending(n))) if serial == Some(n) => {
+                Some((owner, Notice::Confirmed))
+            }
+            _ => None,
+        }
+    }
+
+    fn empty_caption(&mut self, owner: Id, busy: bool, complete: bool) -> Option<&'static str> {
+        use crate::locale::tr;
+        match self.notice {
+            Some((visit, _)) if visit != owner => {
+                self.notice = None;
+                None
+            }
+            Some((_, Notice::Pending(_))) if busy => Some(tr(
+                "Searching thread messages…",
+                "스레드 메시지를 검색하는 중…",
+            )),
+            Some((_, Notice::Failed)) if !busy => Some(tr(
+                "Couldn't search thread messages",
+                "스레드 메시지를 검색할 수 없습니다",
+            )),
+            Some((_, Notice::Confirmed)) if complete && !busy => {
+                Some(tr("No threads found", "표시할 대화가 없습니다."))
+            }
+            // Unissued edits and unverified snapshots are not zero matches.
+            _ => None,
+        }
+    }
+
     pub(super) fn visit_changed(&mut self) {
+        self.notice = None;
         self.field = None;
         self.shown = None;
         self.ready = false;
@@ -131,9 +179,24 @@ impl App {
         ))
     }
 
+    fn search_notice_owner(&self, scope: Id) -> Id {
+        scope.with((self.generation, &self.project, &self.thread))
+    }
+
+    pub(crate) fn begin_search_notice(&mut self) {
+        let owner = self.search_notice_owner(self.search_scope());
+        self.inbox.search.notice = Some((owner, Notice::Pending(self.jobs.last_issued())));
+    }
+
+    pub(crate) fn fail_search_notice(&mut self, serial: u64) {
+        let owner = self.search_notice_owner(self.search_scope());
+        self.inbox.search.failed(owner, serial);
+    }
+
     pub(super) fn remember_search_reply(&mut self, serial: Option<u64>) {
         self.inbox.search = Search {
             source: serial.map(|n| (self.search_scope(), n)),
+            notice: self.inbox.search.confirmed(serial),
             field: self.inbox.search.field,
             checkouts: std::mem::take(&mut self.inbox.search.checkouts),
             ..Default::default()
@@ -213,11 +276,11 @@ impl App {
         if field.changed() {
             self.inbox.search.checkouts = projects::checkouts(&self.shell);
         }
-        let list = if self.live_search_reply()
+        let available = self.live_search_reply()
             && !self.pending_sync
             && self.settings.thread_snapshot_ready()
-            && self.jobs.provider_catalog_ready(self.jobs.provider_clock())
-        {
+            && self.jobs.provider_catalog_ready(self.jobs.provider_clock());
+        let list = if available {
             projects::ranked(
                 &self.shell,
                 &self.results,
@@ -230,10 +293,24 @@ impl App {
         };
         let selected = self.update_search(field, &list, press, scope);
         if list.is_empty() {
-            crate::theme::caption(
-                ui,
-                crate::locale::tr("No threads found", "표시할 대화가 없습니다."),
-            );
+            let env = s(&self.config["environment"], "environmentId");
+            // A newer list may keep verified hits, but it cannot prove an older
+            // search is still empty. This stricter check never removes a row.
+            let complete = available
+                && !field.changed()
+                && !self.jobs.busy(super::Job::Access)
+                && !self.jobs.busy(super::Job::ApplyPermission)
+                && !self.permission_pending()
+                && self.results["snapshotSequence"] == self.shell["snapshotSequence"]
+                && !env.is_empty()
+                && env.trim() == env
+                && self.shell.get("environmentId").is_none_or(|id| id == env)
+                && self.jobs.current_revision() == self.shell["snapshotSequence"].as_u64();
+            let owner = self.search_notice_owner(scope);
+            let busy = self.jobs.busy(super::Job::Search);
+            if let Some(text) = self.inbox.search.empty_caption(owner, busy, complete) {
+                crate::theme::caption(ui, text);
+            }
             return true;
         }
         // Use one order for paint and activation. Never open during layout:
@@ -440,6 +517,41 @@ impl Search {
 mod tests {
     use super::*;
     use egui::{ImeEvent, Modifiers, RawInput};
+
+    #[test]
+    fn only_the_issued_visit_and_serial_can_fail_the_current_notice() {
+        let (a, b) = (Id::new("a"), Id::new("b"));
+        let mut search = Search {
+            notice: Some((a, Notice::Pending(3))),
+            ..Default::default()
+        };
+        search.failed(a, 1);
+        search.failed(b, 3);
+        assert!(search.empty_caption(a, true, false).is_some());
+        assert!(search.empty_caption(a, false, false).is_none());
+        search.failed(a, 3);
+        assert!(search.empty_caption(a, false, false).is_some());
+        assert!(search.empty_caption(b, false, false).is_none());
+        assert!(search.empty_caption(a, false, false).is_none());
+    }
+
+    #[test]
+    fn editing_or_changing_visits_does_not_claim_an_empty_result() {
+        let owner = Id::new("here");
+        let mut search = Search::default();
+        assert!(search.empty_caption(owner, false, false).is_none());
+        assert!(search.empty_caption(owner, true, false).is_none());
+        assert!(search.empty_caption(owner, false, true).is_none());
+        search.notice = Some((owner, Notice::Pending(1)));
+        assert!(search.confirmed(None).is_none());
+        assert!(search.confirmed(Some(2)).is_none());
+        search.notice = search.confirmed(Some(1));
+        assert!(search.empty_caption(owner, false, false).is_none());
+        assert!(search.empty_caption(owner, false, true).is_some());
+        search.visit_changed();
+        assert!(search.empty_caption(owner, false, true).is_none());
+        assert!(search.empty_caption(owner, true, false).is_none());
+    }
 
     #[test]
     fn only_an_independent_key_in_the_previous_search_editor_can_choose_a_result() {

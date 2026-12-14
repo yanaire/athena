@@ -11,6 +11,7 @@ pub(crate) struct Rename {
     original: String,
     draft: String,
     window: Id,
+    row_owner: Option<Id>,
     focus: bool,
     #[cfg(test)]
     points: [egui::Pos2; 3],
@@ -59,7 +60,10 @@ impl Rename {
         let scope = target.map(|t| (t.env, t.project, t.thread, t.generation));
         let item = ui
             .push_id(("rename", scope), |ui| {
-                ui.add_enabled(target.is_some(), egui::Button::new("이름 변경"))
+                ui.add_enabled(
+                    target.is_some(),
+                    egui::Button::new(crate::locale::tr("Rename", "이름 변경")),
+                )
             })
             .inner;
         let dialog = target.filter(|_| item.clicked()).and_then(Self::start);
@@ -80,6 +84,7 @@ impl Rename {
             draft: title.into(),
             // Don't reuse an older editor's undo history or held clicks.
             window: Id::new(id()),
+            row_owner: None,
             focus: true,
             #[cfg(test)]
             points: Default::default(),
@@ -110,7 +115,7 @@ impl Rename {
             return Action::Close;
         }
         let mut action = Action::Keep;
-        egui::Window::new("대화 이름 변경")
+        egui::Window::new(crate::locale::tr("Rename thread", "대화 이름 변경"))
             .id(self.window)
             .collapsible(false)
             .resizable(false)
@@ -121,8 +126,8 @@ impl Rename {
                     field.request_focus();
                 }
                 ui.horizontal(|ui| {
-                    let cancel = ui.button("취소");
-                    let save = ui.button("저장");
+                    let cancel = ui.button(crate::locale::tr("Cancel", "취소"));
+                    let save = ui.button(crate::locale::tr("Save", "저장"));
                     #[cfg(test)]
                     {
                         self.points = [
@@ -146,6 +151,16 @@ impl Rename {
 }
 
 impl App {
+    pub(crate) fn open_row_rename(&mut self) {
+        if self.rename.is_none()
+            && let Some(owner) = self.row_rename_session()
+            && let Some(mut dialog) = self.command_target().as_ref().and_then(Rename::start)
+        {
+            dialog.row_owner = Some(owner);
+            self.rename = Some(dialog);
+        }
+    }
+
     pub(super) fn rename_menu(&mut self, ui: &mut Ui) {
         let target = self.command_target().filter(|_| self.rename.is_none());
         if let (_, Some(dialog)) = Rename::menu_item(ui, target.as_ref()) {
@@ -155,17 +170,25 @@ impl App {
 
     // Don't let A → B → A within one batch of replies resurrect a dialog.
     pub(super) fn discard_stale_rename(&mut self) {
-        if self
-            .rename
-            .as_ref()
-            .is_some_and(|dialog| !self.command_target().is_some_and(|t| dialog.matches(&t)))
-        {
+        if self.rename.as_ref().is_some_and(|dialog| {
+            !self.command_target().is_some_and(|t| dialog.matches(&t))
+                || dialog
+                    .row_owner
+                    .is_some_and(|owner| self.row_rename_session() != Some(owner))
+        }) {
             self.rename = None;
         }
     }
 
     pub(super) fn rename_window(&mut self, ctx: &Context) {
         if let Some(mut dialog) = self.rename.take() {
+            // Recheck the row at use, not just during the double-click.
+            if dialog
+                .row_owner
+                .is_some_and(|owner| self.row_rename_session() != Some(owner))
+            {
+                return;
+            }
             match dialog.show(ctx, self.command_target().as_ref()) {
                 Action::Keep => self.rename = Some(dialog),
                 Action::Close => {}

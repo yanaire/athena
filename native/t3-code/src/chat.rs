@@ -35,6 +35,7 @@ pub use related::Related;
 mod models;
 mod queue;
 pub use queue::Queue;
+mod reading;
 mod timeline;
 mod timeline_end;
 mod turns;
@@ -405,7 +406,8 @@ impl App {
         let mut groups = command_row::group::Groups::prepare(self, ui, navigation_blocked);
         let reveal = reveal || groups.anchor() || turns.as_ref().is_some_and(turns::Turns::jumping);
         let working = working::current(self);
-        let scroll = timeline_end::messages(&self.thread, reveal).show(ui,|ui|{
+        let mut reading = reading::Reading::begin(self, ui, navigation_blocked || reveal);
+        let scroll = reading.messages(&self.thread, reveal).show(ui,|ui|{
                 ui.set_width(ui.available_width());
                 // Keep the first row below the find bar, including at offset zero.
                 ui.add_space(if self.commands.find { 60. } else { 24. });
@@ -563,13 +565,14 @@ impl App {
                                     }
                                     if busy&&let Some(progress)=task["progress"].as_str().filter(|s|*s!=task["title"]){ui.label(progress);}
                                 }
-                                ui.collapsing(if item["result"].is_string(){crate::locale::tr("Request and result", "요청과 결과")}else{crate::locale::tr("Request", "요청 내용")},|ui|{
+                                let details=ui.collapsing(if item["result"].is_string(){crate::locale::tr("Request and result", "요청과 결과")}else{crate::locale::tr("Request", "요청 내용")},|ui|{
                                     ui.label(s(item,"prompt"));
                                     if let Some(result)=item["result"].as_str(){
                                         ui.separator();
                                         if let Some(file)=crate::markdown::render(ui,result){opened=Some(file);}
                                     }
                                 });
+                                groups.observe_agent(ui,item,&details.header_response);
                             });
                         }
                         "dynamic_tool" if pages::reference(item).is_some()=>{
@@ -583,6 +586,7 @@ impl App {
                         "approval_request"|"user_input_request"=>{if item["completedAt"].is_string(){caption(ui,s(item,"prompt"));}}
                         _=>{if let Some(text)=item["text"].as_str().or(item["title"].as_str()){ui.label(text);}}
                     });
+                    reading.row(ui, slot, rendered.response.rect);
                     if let Some(nav) = turns.as_mut() {
                         nav.row(ui, slot, rendered.response.rect);
                     }
@@ -613,6 +617,7 @@ impl App {
             composer_id(&self.thread),
             covered,
         );
+        reading.finish(ui, self, &scroll);
         if let Some(nav) = turns {
             nav.show(canvas, &scroll, composer_id(&self.thread));
         }

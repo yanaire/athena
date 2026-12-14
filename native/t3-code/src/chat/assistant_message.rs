@@ -82,6 +82,11 @@ pub(super) fn show(
                         mark,
                         code_owner,
                         finished && item["status"] == "completed",
+                        copy.filter(|_| {
+                            item["updatedAt"]
+                                .as_str()
+                                .is_some_and(|at| !at.trim().is_empty())
+                        }),
                     )
                 };
             }

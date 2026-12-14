@@ -122,7 +122,96 @@ impl Folder<'_> {
     }
 }
 
+// A sole project can lose its heading when expanded, leaving a thread
+// under the pointer. Keep only the gesture, never the project or thread.
+#[derive(Clone, Copy, Default)]
+struct FolderClick {
+    origin: egui::Pos2,
+    time: f64,
+    second: bool,
+}
+fn click_key(r: &egui::Response) -> Id {
+    Id::new(("sidebar-folder-click", r.ctx.viewport_id()))
+}
+
 impl App {
+    pub(crate) fn folder_toggle(&self, r: &egui::Response) -> bool {
+        if !(r.clicked() || r.secondary_clicked())
+            || !row_release_is_valid(r)
+            || self.composer_covered()
+            || self.jobs.busy(super::Job::Handoff)
+            || self.jobs.busy(super::Job::MoveThread)
+            || r.ctx.memory(|m| m.top_modal_layer().is_some())
+        {
+            return false;
+        }
+        // egui synthesizes a click for every repeated Enter or Space.
+        // The shared keyboard frame has already reserved IME input.
+        let accepted = r.ctx.input(|i| {
+            i.focused
+                && !i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key {
+                            key: egui::Key::Enter | egui::Key::Space,
+                            pressed: true,
+                            repeat: true,
+                            ..
+                        }
+                    )
+                })
+        });
+        if accepted
+            && r.clicked_by(egui::PointerButton::Primary)
+            && let Some(origin) = r.interact_pointer_pos()
+        {
+            let key = click_key(r);
+            let click = FolderClick {
+                origin,
+                time: r.ctx.input(|i| i.time),
+                second: false,
+            };
+            r.ctx.data_mut(|d| d.insert_temp(key, click));
+        }
+        accepted
+    }
+
+    pub(super) fn follows_folder_click(&self, r: &egui::Response, slim: bool) -> bool {
+        if !r.clicked_by(egui::PointerButton::Primary) {
+            return false;
+        }
+        let key = click_key(r);
+        let Some(mut click) = r.ctx.data_mut(|d| d.remove_temp::<FolderClick>(key)) else {
+            return false;
+        };
+        if slim
+            || self.archived
+            || !self.settings.prefs.grouped
+            || self.inbox.filtered()
+            || !self.query.trim().is_empty()
+            || !(r.double_clicked() || r.triple_clicked())
+        {
+            return false;
+        }
+        // egui counts successive releases by time alone. A deliberate
+        // click elsewhere, even immediately afterwards, must still work.
+        let now = r.ctx.input(|i| i.time);
+        let opts = r.ctx.options(|o| o.input_options);
+        if !(0.0..opts.max_double_click_delay).contains(&(now - click.time))
+            || !r
+                .interact_pointer_pos()
+                .is_some_and(|pos| pos.distance(click.origin) <= opts.max_click_dist)
+        {
+            return false;
+        }
+        if !click.second {
+            click.second = true;
+            click.time = now;
+            r.ctx.data_mut(|d| d.insert_temp(key, click));
+        }
+        true
+    }
+
     // Partition once, exactly as keyboard navigation does. Only the painted
     // headers aggregate omissions. Reuse the pins/shelf scope check once
     // across all folders, not a shell scan per hidden row.

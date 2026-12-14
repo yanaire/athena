@@ -15,6 +15,8 @@ mod file_copy;
 #[cfg(test)]
 mod file_editor_tests;
 mod file_find;
+mod file_gutter;
+mod file_matches;
 #[cfg(feature = "athena-preview")]
 mod outputs_sheet;
 mod terminal;
@@ -50,6 +52,7 @@ pub struct Tools {
     pub device: device::PanelState,
     directory: String,
     files: Value,
+    file_listing: Option<file_matches::Listing>,
     file: String,
     file_owner: Option<FileScope>,
     opening: Option<FileRead>,
@@ -80,7 +83,7 @@ pub struct Tools {
 // Save are independent, and the checkout can change without a switch.
 struct FileScope {
     generation: u64,
-    // Only the explicit Copy contents action consults this snapshot.
+    // Only Copy contents and the visible Files list consult this clock.
     access_at_read: u64,
     environment: String,
     project: String,
@@ -106,7 +109,7 @@ struct FileRead {
 }
 
 impl Tools {
-    fn edit_file(&mut self, ui: &mut Ui) {
+    fn edit_file(&mut self, ui: &mut Ui, lines: usize) {
         // One live editor per Files pane. A new read, even of the same path,
         // must not inherit undo, IME or a pointer release from the previous view.
         let (slot, mut editor) = Self::file_editor_ids(ui);
@@ -149,8 +152,10 @@ impl Tools {
         if fresh || !self.no_wrap {
             scroll = scroll.horizontal_scroll_offset(0.);
         }
-        let margin = Margin::symmetric(4, 2);
-        let width = ui.available_width() - ui.spacing().scroll.allocated_width() - margin.sum().x;
+        let mut margin = Margin::symmetric(4, 2);
+        let available = ui.available_width() - ui.spacing().scroll.allocated_width();
+        let gutter = file_gutter::reserve(ui, available, lines, &mut margin);
+        let width = available - margin.sum().x;
         scroll.show_viewport(ui, |ui, viewport| {
             let mut no_wrap = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
                 let font = egui::TextStyle::Monospace.resolve(ui.style());
@@ -172,6 +177,14 @@ impl Tools {
             if self.no_wrap {
                 editor = editor.layouter(&mut no_wrap);
             }
+            // The gutter is fixed in screen space, including during horizontal scrolling.
+            // Clip the editor's hit rect, text, selection and search mark together.
+            let clip = ui.clip_rect();
+            if let Some(column) = gutter {
+                let mut body = clip;
+                body.min.x = body.left().max(column.right());
+                ui.set_clip_rect(body);
+            }
             let edit = editor.show(ui);
             // Invalidate on the first edit, even if Undo restores the
             // original text before the pending read gets here.
@@ -188,6 +201,10 @@ impl Tools {
                 .file_find
                 .highlight(ui, &edit, !self.preview)
                 .filter(|_| line.is_none() && anchor.is_none() && !self.toggle_wrap);
+            if let Some(column) = gutter {
+                ui.set_clip_rect(clip);
+                file_gutter::paint(ui, &edit, column, viewport.height());
+            }
             let target = line
                 .and_then(|line| Self::line_origin(galley, line))
                 .or_else(|| anchor.map(|cursor| galley.pos_from_cursor(cursor).min))
@@ -335,6 +352,7 @@ impl App {
     }
 
     pub fn load_panel(&mut self) {
+        self.tools.file_listing = None;
         if self.tools.panel == Panel::ToolDiff {
             return;
         }
@@ -349,6 +367,8 @@ impl App {
         }
         match self.tools.panel {
             Panel::Files => {
+                // Capture access before submission; the serial is assigned by load.
+                let access = self.jobs.provider_clock().1;
                 if self.tools.search.trim().is_empty() {
                     self.load(
                         Job::Files,
@@ -362,9 +382,10 @@ impl App {
                     self.load(
                         Job::Files,
                         "projects.searchEntries",
-                        json!({"cwd":cwd,"query":self.tools.search,"limit":200}),
+                        json!({"cwd":cwd,"query":self.tools.search,"limit":file_matches::LIMIT}),
                     );
                 }
+                self.tools.file_listing = Some(file_matches::Listing::pending(self, cwd, access));
             }
             Panel::Diff => self.load_review(),
             Panel::Terminal => {
@@ -387,7 +408,15 @@ impl App {
             | Job::BrowserProfiles
             | Job::BrowserServers
             | Job::BrowserStore => self.browser_response(job, data),
-            Job::Files => self.tools.files = data,
+            Job::Files => {
+                self.tools.file_listing = self
+                    .tools
+                    .file_listing
+                    .take()
+                    .filter(|listing| listing.current(self))
+                    .and_then(|listing| listing.complete(&data));
+                self.tools.files = data;
+            }
             Job::Read => {
                 let Some(opening) = self.tools.opening.take() else {
                     return;
@@ -626,6 +655,7 @@ impl App {
 
     pub(crate) fn finish_file_error(&mut self, job: Job) {
         match job {
+            Job::Files => self.tools.file_listing = None,
             Job::Read => self.tools.opening = None,
             Job::Save => self.tools.saving = None,
             _ => {}
@@ -633,6 +663,14 @@ impl App {
     }
 
     pub(crate) fn observe_file_scope(&mut self) {
+        if self
+            .tools
+            .file_listing
+            .as_ref()
+            .is_some_and(|listing| !listing.current(self))
+        {
+            self.tools.file_listing = None;
+        }
         if self
             .tools
             .opening
@@ -650,6 +688,9 @@ impl App {
 
     pub(crate) fn end_file_frame(&mut self) {
         self.finish_file_copy();
+        if self.tools.panel != Panel::Files || !self.tools.file.is_empty() {
+            self.tools.file_listing = None;
+        }
         self.tools
             .file_find
             .finish(self.tools.panel == Panel::Files);
@@ -689,7 +730,7 @@ impl App {
             if self.tools.file.is_empty() {
                 return;
             }
-            ui.horizontal_wrapped(|ui| {
+            let controls = ui.horizontal_wrapped(|ui| {
                 if self.tools.preview {
                     caption(
                         ui,
@@ -730,7 +771,8 @@ impl App {
                 } else {
                     chip(ui, crate::locale::tr("Saved", "저장됨"), success());
                 }
-                let lines = self.tools.text.lines().count();
+                // The empty document and the editable row after a final LF both count.
+                let lines = self.tools.text.split('\n').count();
                 if lines == 1 {
                     caption(ui, crate::locale::tr("1 line", "1줄"));
                 } else {
@@ -742,9 +784,10 @@ impl App {
                         .file_find
                         .button(ui, editor, self.tools.reset_file_editor);
                 }
+                lines
             });
             ui.separator();
-            self.tools.edit_file(ui);
+            self.tools.edit_file(ui, controls.inner);
             return;
         }
         let mut changed = false;
@@ -798,6 +841,7 @@ impl App {
             self.load_panel();
         }
         if self.tools.content_search && !self.tools.search.is_empty() {
+            let visit = self.file_row_visit(ui);
             let result = &self.tools.files;
             let matches = rows(result, "matches");
             caption(
@@ -824,26 +868,31 @@ impl App {
             }
             let mut open = None;
             egui::ScrollArea::vertical().show(ui, |ui| {
-                for hit in matches {
-                    let path = s(hit, "path");
-                    let line = hit["lineNumber"].as_u64().unwrap_or(1);
-                    if ui
-                        .selectable_label(false, format!("{path}  ·  {line}"))
-                        .clicked()
-                    {
-                        open = Some((path.to_string(), line));
+                file_matches::show(ui, visit, |ui| {
+                    for hit in matches {
+                        let path = s(hit, "path");
+                        let line = hit["lineNumber"].as_u64().unwrap_or(1);
+                        let row = ui.selectable_label(false, format!("{path}  ·  {line}"));
+                        if file_matches::chosen(row)
+                            && !path.is_empty()
+                            && hit["lineNumber"].as_u64().is_some_and(|n| n > 0)
+                        {
+                            open = Some((path.to_string(), line));
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(s(hit, "lineContent").trim())
+                                    .monospace()
+                                    .color(muted()),
+                            )
+                            .truncate(),
+                        );
                     }
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(s(hit, "lineContent").trim())
-                                .monospace()
-                                .color(muted()),
-                        )
-                        .truncate(),
-                    );
-                }
+                });
             });
-            if let Some((path, line)) = open {
+            if let Some((path, line)) = open
+                && self.owns_file_rows()
+            {
                 self.tools.line = Some(line);
                 self.load(
                     Job::Read,
@@ -870,8 +919,21 @@ impl App {
                 caption(ui, &self.tools.directory);
             });
         }
-        let entries = rows(&self.tools.files, "entries").to_vec();
+        let visit = self.file_row_visit(ui);
+        let entries = rows(&self.tools.files, "entries");
+        let mut open = None;
+        let note = self
+            .tools
+            .file_listing
+            .as_ref()
+            .and_then(|listing| listing.footer(self, ui));
+        // ScrollArea extends the clip of the final interactive row past its viewport.
+        let gap = ui.visuals().clip_rect_margin + 1.;
+        let height = note.as_ref().map_or(f32::INFINITY, |note| {
+            ui.available_height() - note.size().y - ui.spacing().item_spacing.y - gap
+        });
         egui::ScrollArea::vertical()
+            .max_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if self.jobs.busy(Job::Files) {
@@ -887,36 +949,48 @@ impl App {
                     );
                 }
                 ui.spacing_mut().item_spacing.y = 1.;
-                for entry in &entries {
-                    let path = s(entry, "path");
-                    let name = if self.tools.search.is_empty() {
-                        path.rsplit('/').next().unwrap_or(path)
-                    } else {
-                        path
-                    };
-                    let dir = entry["kind"] == "directory";
-                    if row(
-                        ui,
-                        if dir { Icon::Folder } else { Icon::Files },
-                        name,
-                        false,
-                    )
-                    .on_hover_text(path)
-                    .clicked()
-                    {
-                        if dir {
-                            self.tools.directory = path.into();
-                            self.tools.search.clear();
-                            self.load_panel();
+                file_matches::show(ui, visit, |ui| {
+                    for entry in entries {
+                        let path = s(entry, "path");
+                        let name = if self.tools.search.is_empty() {
+                            path.rsplit('/').next().unwrap_or(path)
                         } else {
-                            self.load(
-                                Job::Read,
-                                "projects.readFile",
-                                json!({"cwd":self.cwd(),"relativePath":path}),
-                            );
+                            path
+                        };
+                        let dir = entry["kind"] == "directory";
+                        let row = row(
+                            ui,
+                            if dir { Icon::Folder } else { Icon::Files },
+                            name,
+                            false,
+                        )
+                        .on_hover_text(path);
+                        if file_matches::chosen(row) && file_matches::valid_entry(entry) {
+                            open = Some((path.to_owned(), dir));
                         }
                     }
-                }
+                });
             });
+        if let Some((path, dir)) = open
+            && self.owns_file_rows()
+        {
+            if dir {
+                self.tools.directory = path;
+                self.tools.search.clear();
+                self.load_panel();
+            } else {
+                self.load(
+                    Job::Read,
+                    "projects.readFile",
+                    json!({"cwd":self.cwd(),"relativePath":path}),
+                );
+            }
+        }
+        if let Some(note) = note
+            && !self.jobs.busy(Job::Files)
+        {
+            ui.add_space(gap);
+            ui.add(egui::Label::new(note).selectable(false));
+        }
     }
 }

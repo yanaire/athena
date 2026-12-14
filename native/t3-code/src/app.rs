@@ -604,6 +604,9 @@ impl App {
         let data = match reply.result {
             Ok(data) => data,
             Err(error) => {
+                if job == Job::Search {
+                    self.fail_search_notice(reply.serial);
+                }
                 self.finish_file_error(job);
                 if job == Job::Guest {
                     self.guest_failed(&error);
@@ -902,6 +905,7 @@ impl App {
                     "orchestration.searchThreads",
                     json!({"query":self.query.trim(),"limit":50}),
                 );
+                self.begin_search_notice();
             }
         }
         let query = self
@@ -966,8 +970,8 @@ impl App {
                         self.show_folder(ui, folder);
                         break;
                     }
-                    // A project containing only pins is not empty: clicking
-                    // its name must still open a thread, never create one.
+                    // Include pins when deciding whether a filtered folder
+                    // has a destination or a parked-only reveal.
                     let first = pins
                         .iter()
                         .copied()
@@ -985,52 +989,74 @@ impl App {
                     ui.horizontal(|ui| {
                         let name = chrome::paint::project_name(project);
                         let collapse = folder.collapsed;
-                        // A pin arriving during a press can shift a different
-                        // folder into this slot, or change the title's target.
+                        // The normal heading is one disclosure button, even
+                        // over the name or dot. Only + can create a thread.
+                        let disclosure = preview.is_some() && parked.is_none();
                         let target = first.map(|t| s(t, "id")).or(parked);
-                        let r = ui
-                            .push_id(
-                                (
-                                    if parked.is_some() {
-                                        "sidebar-project-reveal"
-                                    } else {
-                                        "sidebar-project-title"
-                                    },
-                                    pid,
-                                    collapse,
-                                    target,
-                                ),
-                                |ui| folder.heading(ui, name, pid == self.project),
+                        let scope = if disclosure {
+                            // Keep focus when folding, not across visits, a
+                            // replaced checkout, or a retargeted gesture.
+                            egui::UiBuilder::new().id_salt((
+                                "sidebar-project-fold",
+                                self.generation,
+                                self.archive_changed_through,
+                                &self.project,
+                                &self.thread,
+                                s(&self.config["environment"], "environmentId"),
+                                pid,
+                                s(project, "workspaceRoot"),
+                                s(project, "createdAt"),
+                                target,
+                            ))
+                        } else {
+                            egui::UiBuilder::new().id_salt((
+                                if parked.is_some() {
+                                    "sidebar-project-reveal"
+                                } else {
+                                    "sidebar-project-title"
+                                },
+                                pid,
+                                collapse,
+                                target,
+                            ))
+                        };
+                        let hint = if disclosure {
+                            crate::locale::tr(
+                                "Expand or collapse this project",
+                                "프로젝트 접기 및 펼치기",
                             )
-                            .inner;
-                        if r.secondary_clicked()
-                            || r.clicked()
-                                && (collapse
-                                    || r.interact_pointer_pos()
-                                        .is_some_and(|pos| pos.x < r.rect.left() + 24.))
-                        {
+                        } else {
+                            crate::locale::tr(
+                                "Use the folder icon to expand or collapse this project",
+                                "폴더 아이콘으로 목록 접기 및 펼치기",
+                            )
+                        };
+                        let r = ui
+                            .scope_builder(scope, |ui| {
+                                folder.heading(ui, name, pid == self.project)
+                            })
+                            .inner
+                            .on_hover_text(format!("{}\n{hint}", folder.description(name)));
+                        let toggle = if disclosure {
+                            self.folder_toggle(&r)
+                        } else {
+                            r.secondary_clicked()
+                                || r.clicked()
+                                    && (collapse
+                                        || r.interact_pointer_pos()
+                                            .is_some_and(|pos| pos.x < r.rect.left() + 24.))
+                        };
+                        if toggle {
                             if collapse {
                                 self.inbox.collapsed.remove(pid);
                             } else {
                                 self.inbox.collapsed.insert(pid.to_string());
                             }
-                        } else if r
-                            .on_hover_text(format!(
-                                "{}\n{}",
-                                folder.description(name),
-                                crate::locale::tr(
-                                    "Use the folder icon to expand or collapse this project",
-                                    "폴더 아이콘으로 목록 접기 및 펼치기"
-                                )
-                            ))
-                            .clicked()
-                        {
+                        } else if !disclosure && r.clicked() {
                             if let Some(first) = first {
                                 self.switch(pid.into(), s(first, "id").into());
-                            } else if let (Some(list), Some(_)) = (&mut shelf, parked) {
+                            } else if let Some(list) = &mut shelf {
                                 list.reveal(pid);
-                            } else {
-                                self.create(pid.into());
                             }
                         }
                         let add = ui

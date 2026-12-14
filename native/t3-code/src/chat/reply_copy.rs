@@ -20,6 +20,178 @@ fn settled(run: &Value) -> bool {
         )
 }
 
+// The standard path needs no additional indices. Only check a *settled* blank
+// tail for the native worker shape. Never infer an attachment-free answer from
+// turnItems alone: Projection::assistant puts attachments on messages.
+type Index<'a> = HashMap<&'a str, Option<&'a Value>>;
+
+fn unique<'a>(rows: &'a [Value], key: &str) -> Index<'a> {
+    let mut by_key = HashMap::new();
+    for row in rows {
+        let id = s(row, key);
+        if !id.trim().is_empty() {
+            by_key
+                .entry(id)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(row));
+        }
+    }
+    by_key
+}
+
+struct Evidence<'a> {
+    runs: Index<'a>,
+    attempts: Index<'a>,
+    by_run: Index<'a>,
+    sessions: Index<'a>,
+    nodes: Index<'a>,
+    messages: Index<'a>,
+    owners: Index<'a>,
+}
+
+impl<'a> Evidence<'a> {
+    fn new(detail: &'a Value) -> Self {
+        Self {
+            runs: unique(rows(detail, "runs"), "id"),
+            attempts: unique(rows(detail, "attempts"), "id"),
+            by_run: unique(rows(detail, "attempts"), "runId"),
+            sessions: unique(rows(detail, "providerSessions"), "id"),
+            nodes: unique(rows(detail, "nodes"), "id"),
+            messages: unique(rows(detail, "messages"), "id"),
+            owners: unique(rows(detail, "turnItems"), "messageId"),
+        }
+    }
+
+    fn previous(
+        &self,
+        detail: &Value,
+        env: &str,
+        tail: usize,
+        duplicates: &HashSet<&str>,
+    ) -> Option<(usize, Id)> {
+        let items = rows(detail, "turnItems");
+        let thread = &detail["thread"];
+        let project = s(thread, "projectId");
+        let tid = s(thread, "id");
+        let rid = s(&items[tail], "runId");
+        let run = (*self.runs.get(rid)?)?;
+        let aid = s(run, "activeAttemptId");
+        let attempt = (*self.by_run.get(rid)?)?;
+        let session = (*self.sessions.get(aid)?)?;
+        let root = s(run, "rootNodeId");
+        let node = (*self.nodes.get(root)?)?;
+        let account = s(run, "providerInstanceId");
+        let native = s(run, "providerThreadId");
+        let owned = |v: &Value| {
+            v.get("threadId").is_none_or(|id| id == tid)
+                && v.get("environmentId").is_none_or(|id| id == env)
+                && v.get("projectId").is_none_or(|id| id == project)
+                && v.get("sourceThreadId").is_none_or(|id| id == tid)
+                && v.get("providerInstanceId").is_none_or(|id| id == account)
+                && v["context"]["guest"].is_null()
+        };
+        let completed = |v: &Value| v["status"] == "completed" && settled(v);
+        if project.trim().is_empty()
+            || account.trim().is_empty()
+            || native.trim().is_empty()
+            || ![thread, run, attempt, session, node].into_iter().all(owned)
+            || ![run, attempt, node].into_iter().all(completed)
+            || !thread["handoff"].is_null()
+            || !thread["guestShare"].is_null()
+            || !thread["deletedAt"].is_null()
+            || !thread["archivedAt"].is_null()
+            || thread["providerInstanceId"] != account
+            || thread["activeProviderThreadId"] != native
+            || thread["modelSelection"]["instanceId"] != account
+            || run["threadId"] != tid
+            || run["modelSelection"]["instanceId"] != account
+            || attempt["id"] != aid
+            || self.attempts.get(aid)?.is_none()
+            || attempt["attemptOrdinal"] != 1
+            || attempt["reason"] != "initial"
+            || attempt["rootNodeId"] != root
+            || attempt["providerThreadId"] != native
+            || attempt["providerInstanceId"] != account
+            || session["providerInstanceId"] != account
+            || session["status"] != "stopped"
+            || s(session, "driver").trim().is_empty()
+            || node["kind"] != "root_turn"
+            || node["rootNodeId"] != root
+            || !node["parentNodeId"].is_null()
+            || !node["runtimeRequestId"].is_null()
+            || node["threadId"] != tid
+            || node["runId"] != rid
+            || node["providerThreadId"] != native
+            || s(node, "providerTurnId").trim().is_empty()
+            || node["providerTurnId"] != attempt["providerTurnId"]
+        {
+            return None;
+        }
+
+        // Only cross consecutive, proven empty siblings on this root. A gap,
+        // tool, steer, unrelated row or unknown source ends the evidence.
+        let mut ordinal = items[tail]["ordinal"].as_u64()?;
+        let mut owner = Id::new(("before-blank-tail", project, account, native, root, aid));
+        for i in (0..=tail).rev() {
+            let item = &items[i];
+            let mid = s(item, "messageId");
+            let id = s(item, "id");
+            let message = (*self.messages.get(mid)?)?;
+            let text = item["text"].as_str()?;
+            if item["type"] != "assistant_message"
+                || !completed(item)
+                || ordinal == 0
+                || item["ordinal"] != ordinal
+                || id.trim().is_empty()
+                || duplicates.contains(id)
+                || self.owners.get(mid)?.is_none()
+                || s(item, "updatedAt").trim().is_empty()
+                || item["providerThreadId"] != native
+                || !item["parentItemId"].is_null()
+                || !item["providerTurnId"].is_null()
+                || message["createdBy"] != "agent"
+                || message["role"] != "assistant"
+                || message["creationSource"] != "provider"
+                || message["text"] != text
+                || item.get("creationSource").is_some_and(|c| c != "provider")
+                || item.get("createdBy").is_some_and(|u| u != "agent")
+                || item.get("role").is_some_and(|r| r != "assistant")
+                || !message["attachments"].as_array()?.is_empty()
+                || item
+                    .get("attachments")
+                    .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
+                || ![item, message].into_iter().all(|v| {
+                    owned(v)
+                        && v["threadId"] == tid
+                        && v["nodeId"] == root
+                        && v["runId"] == rid
+                        && v["streaming"] == false
+                        && v.get("delivery").is_none()
+                        && v["failure"].is_null()
+                        && v["phase"].is_null()
+                        && v.get("providerThreadId").is_none_or(|id| id == native)
+                        && ["attemptId", "runAttemptId"]
+                            .iter()
+                            .all(|key| v[*key].is_null() || v[*key] == aid)
+                        && ["truncated", "detailOmitted", "outputOmitted"]
+                            .iter()
+                            .all(|key| v.get(*key).is_none_or(|v| v == false))
+                })
+            {
+                return None;
+            }
+            owner = owner.with((id, mid, ordinal, s(item, "updatedAt")));
+            if !text.as_bytes().iter().all(u8::is_ascii_whitespace) {
+                return (i < tail
+                    && text.contains(|ch: char| !ch.is_whitespace() && ch != '\u{feff}'))
+                .then_some((i, owner));
+            }
+            ordinal = ordinal.checked_sub(1)?;
+        }
+        None
+    }
+}
+
 pub(super) fn targets(
     detail: &Value,
     environment: &str,
@@ -73,13 +245,30 @@ pub(super) fn targets(
                     Some(id) => Response::Run(id),
                     None => Response::Legacy(segment),
                 };
-                // A blank or streaming tail still supersedes a previous answer.
+                // Keep the terminal row until its identity and run are known.
                 last.insert(key, index);
             }
             _ => {}
         }
     }
+    let mut evidence = None;
     for (key, index) in last {
+        // Do not shorten a stream, a legacy response, or an uncertain tail.
+        let recovered = if !working
+            && index > 0
+            && matches!(key, Response::Run(_))
+            && items[index]["streaming"] == false
+            && items[index]["text"]
+                .as_str()
+                .is_some_and(|t| t.trim().is_empty())
+        {
+            evidence
+                .get_or_insert_with(|| Evidence::new(detail))
+                .previous(detail, environment, index, &duplicates)
+        } else {
+            None
+        };
+        let index = recovered.map_or(index, |(source, _)| source);
         let item = &items[index];
         let row = s(item, "id");
         let ended = match key {
@@ -96,7 +285,7 @@ pub(super) fn targets(
         {
             continue;
         }
-        result[index] = Some(Id::new((
+        let target = Id::new((
             "terminal-reply-copy",
             environment,
             thread,
@@ -105,7 +294,9 @@ pub(super) fn targets(
             s(item, "runId"),
             s(item, "messageId"),
             s(item, "updatedAt"),
-        )));
+        ));
+        // A press may not cross a changed or removed suffix.
+        result[index] = Some(recovered.map_or(target, |(_, stamp)| target.with(stamp)));
     }
     result
 }
@@ -205,3 +396,6 @@ mod tests {
         assert_eq!(visible(&v), [1, 3]);
     }
 }
+
+#[cfg(test)]
+mod tail_tests;

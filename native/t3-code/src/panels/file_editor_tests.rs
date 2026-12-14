@@ -10,7 +10,7 @@ fn frame(ctx: &Context, pane: &mut Tools, focus: bool, events: Vec<Event>) -> eg
         },
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                pane.edit_file(ui);
+                pane.edit_file(ui, pane.text.split('\n').count());
                 let slot = ui.make_persistent_id("project-file-editor");
                 let id = ui.data(|d| d.get_temp::<egui::Id>(slot)).unwrap();
                 if focus {

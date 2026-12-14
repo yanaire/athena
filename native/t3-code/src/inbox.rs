@@ -23,6 +23,7 @@ mod draft_mark;
 mod folder;
 mod menu;
 pub(crate) mod navigation;
+mod rename_click;
 mod reveal;
 mod search;
 mod shelf;
@@ -52,6 +53,7 @@ fn views() -> [(View, &'static str); 7] {
 #[derive(Default)]
 pub struct Inbox {
     view: View,
+    rename_click: Option<rename_click::Gesture>,
     menu: menu::Guard,
     marks: draft_mark::Marks,
     search: search::Search,
@@ -557,7 +559,10 @@ impl App {
     fn list_row(&mut self, ui: &mut Ui, t: &Value, slim: bool) {
         let r = self.paint_list_row(ui, t, slim);
         let tid = s(t, "id");
-        if !row_release_is_valid(&r) {
+        if !row_release_is_valid(&r) || self.follows_folder_click(&r, slim) {
+            return;
+        }
+        if self.active_row_gesture(&r, t, slim) {
             return;
         }
         if r.secondary_clicked() {

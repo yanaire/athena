@@ -1,5 +1,6 @@
-//! Group only unambiguous successful local shell commands. Other activities,
-//! including MCP tools also represented as command_execution, remain separate.
+//! Group only verified successful local commands or completed native tasks.
+//! Other tools (including MCP represented as command_execution) stay separate.
+mod agents;
 use super::{App, Ui, Value, hover_fill, ink, message, muted, rows, s};
 use crate::app::ThreadTarget;
 use egui::{Event, Id, Key, PointerButton, Rect, Sense, WidgetInfo, WidgetType, vec2};
@@ -10,12 +11,14 @@ pub(in crate::chat) struct Groups {
     groups: VecDeque<Group>,
     anchor: bool,
     blocked: bool,
+    agent_lane: Option<Id>,
 }
 
 struct Group {
     first: usize,
     key: Id,
     members: Vec<Id>,
+    agents: bool,
     reveal: bool,
     hidden: bool,
 }
@@ -136,7 +139,8 @@ fn successful(item: &Value) -> bool {
 
 fn collect(target: &ThreadTarget<'_>, owner: Id, jump: Option<&str>) -> VecDeque<Group> {
     let items = rows(target.detail, "turnItems");
-    if !items.windows(2).any(|pair| pair.iter().all(successful)) {
+    let agents = agents::Index::new(target, owner, jump);
+    if agents.is_none() && !items.windows(2).any(|pair| pair.iter().all(successful)) {
         return VecDeque::new();
     }
     let runs = eligible_runs(target);
@@ -145,6 +149,22 @@ fn collect(target: &ThreadTarget<'_>, owner: Id, jump: Option<&str>) -> VecDeque
     let mut start = 0;
     while start < items.len() {
         let first = &items[start];
+        if first["type"] == "subagent"
+            && let Some(index) = &agents
+        {
+            // Never collapse the successful half of a mixed subagent run.
+            let count = items[start..]
+                .iter()
+                .take_while(|item| item["type"] == "subagent")
+                .count();
+            if let Some(run) = runs.get(s(first, "runId"))
+                && let Some(group) = index.group(run, start, &items[start..start + count], &ids)
+            {
+                sets.push_back(group);
+            }
+            start += count;
+            continue;
+        }
         if !successful(first) {
             start += 1;
             continue;
@@ -188,6 +208,7 @@ fn collect(target: &ThreadTarget<'_>, owner: Id, jump: Option<&str>) -> VecDeque
                 first: start,
                 key,
                 members,
+                agents: false,
                 reveal,
                 hidden: false,
             });
@@ -199,11 +220,21 @@ fn collect(target: &ThreadTarget<'_>, owner: Id, jump: Option<&str>) -> VecDeque
 
 impl Groups {
     pub(in crate::chat) fn prepare(app: &App, ui: &Ui, blocked: bool) -> Self {
+        // A non-groupable pass can still expose an individual disclosure.
+        let viewer = Self {
+            agent_lane: Some(agents::lane(
+                s(&app.config["environment"], "environmentId"),
+                &app.project,
+                &app.thread,
+                &app.detail["thread"],
+            )),
+            ..Self::default()
+        };
         let Some(target) = app.command_target() else {
-            return Self::default();
+            return viewer;
         };
         let Some(project) = app.settings.ready_checkout(&target) else {
-            return Self::default();
+            return viewer;
         };
         if !app.settings.prefs.show_tools
             || app.provider.trim().is_empty()
@@ -213,7 +244,7 @@ impl Groups {
                     || t["providerInstanceId"] != app.provider
             })
         {
-            return Self::default();
+            return viewer;
         }
         let owner = ui.id().with((
             "command-group",
@@ -239,6 +270,7 @@ impl Groups {
             groups,
             anchor,
             blocked,
+            ..viewer
         }
     }
 
@@ -286,7 +318,11 @@ impl Group {
 
     fn header(&self, ui: &mut Ui, blocked: bool) -> bool {
         let n = self.members.len();
-        let label = message!("Ran {n} commands", "명령 {n}개 실행함");
+        let label = if self.agents {
+            message!("{n} subagents · {n} done", "하위 작업 {n}개 · 완료 {n}개")
+        } else {
+            message!("Ran {n} commands", "명령 {n}개 실행함")
+        };
         let galley = ui.painter().layout_no_wrap(
             label.clone(),
             egui::FontSelection::Default.resolve(ui.style()),
@@ -297,12 +333,21 @@ impl Group {
             return false;
         }
         let rect = Rect::from_min_size(ui.available_rect_before_wrap().min, size);
-        ui.add_space(size.y + ui.spacing().item_spacing.y);
         let pass = ui.ctx().cumulative_pass_nr();
         let prior = ui.data(|d| d.get_temp::<State>(self.key));
         let continuous = prior.is_some_and(|p| p.pass.checked_add(1) == Some(pass));
-        let open =
-            self.reveal || prior.is_some_and(|s| s.open) || (!continuous && self.child_active(ui));
+        let mut open = self.reveal || prior.is_some_and(|s| s.open);
+        if !continuous {
+            if self.agents {
+                let Some(keep_open) = agents::enter(ui, &self.members, blocked) else {
+                    return false;
+                };
+                open |= keep_open;
+            } else {
+                open |= self.child_active(ui);
+            }
+        }
+        ui.add_space(size.y + ui.spacing().item_spacing.y);
         let enabled = !blocked
             && ui.is_enabled()
             && !egui::Popup::is_any_open(ui.ctx())

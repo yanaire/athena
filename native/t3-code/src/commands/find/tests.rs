@@ -636,6 +636,7 @@ fn inline_code_uses_visible_positions_without_hiding_the_highlight() {
                             mark,
                             egui::Id::new("sample"),
                             true,
+                            None,
                         )
                         .is_none()
                     );
@@ -706,6 +707,7 @@ fn heading_quote_and_list_hits_skip_numbering_without_moving_glyphs() {
                         mark,
                         egui::Id::new("example"),
                         true,
+                        None,
                     );
                     assert!(link.is_none());
                 });

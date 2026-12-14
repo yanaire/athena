@@ -6,6 +6,7 @@ use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEn
 use std::borrow::Cow;
 pub(crate) mod plan;
 mod segments;
+mod table_copy;
 
 #[derive(Default)]
 struct Block<'a> {
@@ -442,6 +443,7 @@ fn render_reply(ui: &mut Ui, text: &str) -> Option<String> {
         Default::default(),
         egui::Id::new("markdown-test-reply"),
         true,
+        None,
     )
 }
 
@@ -595,6 +597,7 @@ pub(crate) fn render_reply_marked(
     mark: crate::commands::find::Mark<'_>,
     code_owner: egui::Id,
     completed: bool,
+    table_owner: Option<egui::Id>,
 ) -> Option<String> {
     let prose = reply_prose(ui, source);
     // A renderer can be reused outside the timeline. Do not rely on the
@@ -604,11 +607,12 @@ pub(crate) fn render_reply_marked(
     } else {
         mark
     };
-    render_with_prose(
+    render_blocks(
         ui,
         source,
         Some(&prose),
         Some((code_owner, completed)),
+        table_owner.filter(|_| completed),
         mark,
     )
 }
@@ -651,6 +655,18 @@ fn render_with_prose(
     code_owner: Option<(egui::Id, bool)>,
     mark: Mark<'_>,
 ) -> Option<String> {
+    render_blocks(ui, text, prose, code_owner, None, mark)
+}
+
+fn render_blocks(
+    ui: &mut Ui,
+    text: &str,
+    prose: Option<&TextFormat>,
+    code_owner: Option<(egui::Id, bool)>,
+    table_owner: Option<egui::Id>,
+    mark: Mark<'_>,
+) -> Option<String> {
+    let mut offer: Option<(egui::Id, Vec<pulldown_cmark::Alignment>)> = None;
     let mut block_index = 0_usize;
     let options = options();
     let mut b = Block {
@@ -661,6 +677,20 @@ fn render_with_prose(
     let mut lang = None;
     let mut json = json::Budget::default();
     for (e, range) in Parser::new_ext(text, options).into_offset_iter() {
+        // Only plain cells have a lossless mapping here. In particular, never
+        // infer Markdown destinations from labels or export raw HTML.
+        if b.in_table
+            && !matches!(
+                &e,
+                Event::Text(_)
+                    | Event::Start(Tag::TableHead | Tag::TableRow | Tag::TableCell)
+                    | Event::End(
+                        TagEnd::Table | TagEnd::TableHead | TagEnd::TableRow | TagEnd::TableCell
+                    )
+            )
+        {
+            offer = None;
+        }
         match e {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -705,9 +735,13 @@ fn render_with_prose(
                 Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                     b.url = Some(dest_url.into_string())
                 }
-                Tag::Table(_) => {
+                Tag::Table(align) => {
                     b.flush(ui);
                     b.in_table = true;
+                    if b.quote == 0 && b.list.is_empty() {
+                        offer =
+                            table_owner.map(|owner| (owner.with((range.start, range.end)), align));
+                    }
                 }
                 Tag::TableHead | Tag::TableRow => {
                     b.table.push(Vec::new());
@@ -758,7 +792,16 @@ fn render_with_prose(
                 TagEnd::TableHead => b.strong = false,
                 TagEnd::Table => {
                     b.in_table = false;
+                    let menu = offer.take().and_then(|(owner, align)| {
+                        table_copy::Menu::prepare(ui, owner, &b.table, &align)
+                    });
                     b.table(ui);
+                    if let Some(menu) = menu {
+                        menu.show(ui);
+                    } else if code_owner.is_some() {
+                        // Keep later controls' IDs stable as a stream becomes complete.
+                        ui.skip_ahead_auto_ids(1);
+                    }
                 }
                 _ => {}
             },
