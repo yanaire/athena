@@ -451,3 +451,56 @@ fn approval_rejects_a_mixed_mouse_down_hold_or_release() {
         }
     }
 }
+
+mod minimum;
+
+#[test]
+fn questionnaire_can_grow_past_the_previous_composer_measurement() {
+    activate(Language::English);
+    let ctx = Context::default();
+    let mut answers = Answers::default();
+    let item = json!({"type":"user_input_request","id":"height", "questions":[
+        {"id":"scope","multiSelect":true,"required":true,"minSelections":2,
+         "question":"What should be reviewed?","allowCustomAnswer":true,
+         "options":[{"label":"Source"}, {"label":"Tests"}]}]});
+    let mut height = 112.;
+    for pass in 0..4 {
+        let frame = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 560.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let bounds =
+                        Rect::from_min_size(egui::pos2(24., 525. - height), vec2(580., height));
+                    let mut card = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+                    assert!(answers.draw(&mut card, &item).is_none());
+                    height = card.min_rect().height();
+                });
+            },
+        );
+        if pass == 3 {
+            for label in [
+                "Source",
+                "Tests",
+                "Type your answer",
+                "Select at least 2 · 0 selected",
+                "Submit answer",
+            ] {
+                assert!(
+                    frame.shapes.iter().any(|s| {
+                        let Shape::Text(t) = &s.shape else {
+                            return false;
+                        };
+                        t.galley.text() == label
+                            && s.clip_rect
+                                .contains(t.pos + t.galley.rect.center().to_vec2())
+                    }),
+                    "not visible: {label}, card height: {height}"
+                );
+            }
+            assert!((112.0..305.0).contains(&height));
+        }
+    }
+}

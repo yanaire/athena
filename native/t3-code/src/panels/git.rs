@@ -1098,21 +1098,35 @@ impl App {
             );
             return;
         };
+        let fold_scope = folds::scope(self);
+        let copy_label = if fold_scope.is_some()
+            && self.settings.prefs.diff_hide_test_files
+            && rows(source, "files")
+                .iter()
+                .any(|f| folds::test_file(s(f, "path")))
+        {
+            tr("Copy full patch", "전체 패치 복사")
+        } else {
+            tr("Copy patch", "패치 복사")
+        };
         ui.horizontal_wrapped(|ui| {
             chip(ui, &format!("+{added}"), success());
             chip(ui, &format!("−{removed}"), error_color());
-            if ui.small_button(tr("Copy patch", "패치 복사")).clicked() {
+            if ui.small_button(copy_label).clicked() {
                 ui.ctx().copy_text(lines.join("\n") + "\n");
             }
         });
         let height = ui.text_style_height(&egui::TextStyle::Monospace);
         ui.spacing_mut().item_spacing.y = 1.;
-        if let Some(scope) = folds::scope(self)
-            && self
-                .tools
-                .review
-                .folds
-                .show(ui, scope, rows(source, "files"), &lines, height)
+        if let Some(scope) = fold_scope
+            && self.tools.review.folds.show(
+                ui,
+                scope,
+                rows(source, "files"),
+                &lines,
+                height,
+                &mut self.settings.prefs,
+            )
         {
             return;
         }

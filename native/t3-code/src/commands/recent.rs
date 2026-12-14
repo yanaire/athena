@@ -1,6 +1,8 @@
 //! The root palette uses only the current shell. No visit, mark-read, or
 //! query is issued when opening it or drawing the section heading.
 use super::{Ui, Value, rows, s, tr};
+use crate::theme;
+use egui::{Color32, Response, Sense, pos2, vec2};
 use t3_server::awareness;
 
 const LIMIT: usize = 12;
@@ -10,6 +12,48 @@ pub(super) fn heading(ui: &mut Ui) {
         .size(12.)
         .color(crate::theme::muted());
     ui.add(egui::Label::new(title).selectable(false));
+}
+
+// Preserve the original, unabridged name for search and accessibility.
+// Both fields may themselves contain the separator; never split this string.
+pub(super) fn full_name(project: &str, title: &str) -> String {
+    format!("{project}   /   {title}")
+}
+
+pub(super) fn thread_row(ui: &mut Ui, title: &str, project: &str, active: bool) -> Response {
+    // One focus and click target in the existing palette-row scope. The title
+    // and subtitle truncate independently inside 20pt + 16pt line boxes.
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            full_name(project, title),
+        )
+    });
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let (fg, bg) = if active {
+            (theme::accent(), theme::pale())
+        } else if response.hovered() {
+            (theme::ink(), theme::hover_fill())
+        } else {
+            (theme::ink(), Color32::TRANSPARENT)
+        };
+        p.rect_filled(rect, 7, bg);
+        theme::icon(ui, rect.min + vec2(17., 16.), theme::Icon::Chat, fg);
+        for (text, size, y, color) in [(title, 14., 16., fg), (project, 12., 34., theme::muted())] {
+            let font = theme::heading::font(&p, size, false);
+            let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+            job.wrap.max_width = (rect.width() - 39.).max(1.);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = p.layout_job(job);
+            let at = pos2(rect.left() + 33., rect.top() + y - galley.size().y / 2.);
+            p.galley(at, galley, color);
+        }
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn last_use(row: &Value) -> i64 {
@@ -80,6 +124,34 @@ mod tests {
     use super::*;
     use crate::commands::{PaletteTarget, PaletteVisit};
     use serde_json::json;
+
+    #[test]
+    fn recent_fields_keep_literal_slashes_without_changing_typed_search() {
+        use crate::commands::PaletteLabel;
+        let visit = PaletteVisit {
+            environment: "local".into(),
+            project: "p".into(),
+            thread: "other".into(),
+            generation: 1,
+            clock: (1, 0),
+            archived: false,
+        };
+        let shell = json!({
+            "projects":[{"id":"p","workspaceRoot":"/p","title":"Lab   /   연구"}],
+            "threads":[{"id":"t","projectId":"p","title":"One   /   둘"}]
+        });
+        let recent = visit.results("", &Value::Null, &shell, false);
+        let Some((key, PaletteLabel::Recent { title, project })) = recent.last() else {
+            panic!("missing recent row")
+        };
+        assert_eq!((*title, *project), ("One   /   둘", "Lab   /   연구"));
+        let filtered = visit.results("연구   /   one", &Value::Null, &shell, false);
+        let [(found, PaletteLabel::Line(line))] = filtered.as_slice() else {
+            panic!("expected one matching line")
+        };
+        assert_eq!(key, found);
+        assert_eq!(line, "Lab   /   연구   /   One   /   둘");
+    }
 
     #[test]
     fn authored_null_is_not_a_legacy_shell_or_a_mark_read() {

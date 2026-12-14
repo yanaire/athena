@@ -183,3 +183,37 @@ fn destination_stamp_treats_reset_and_override_as_different_from_inheritance() {
         json!("home");
     assert_ne!(first, projects(&visit, &config, &shell).unwrap().stamp);
 }
+
+#[test]
+fn palette_project_entry_needs_one_fresh_gesture() {
+    let ctx = Context::default();
+    let enter = |repeat| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: Modifiers::NONE,
+    };
+    for (events, expected) in [
+        (vec![enter(false)], true),
+        (vec![enter(true)], false),
+        (vec![Event::Paste("text".into()), enter(false)], false),
+        (
+            vec![
+                enter(false),
+                Event::Ime(egui::ImeEvent::Commit("한".into())),
+            ],
+            false,
+        ),
+    ] {
+        let mut allowed = false;
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| allowed = palette_activation(ctx),
+        );
+        assert_eq!(allowed, expected);
+    }
+}

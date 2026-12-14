@@ -60,6 +60,7 @@ fn sections(query: &str) -> [bool; LABELS.len()] {
             "chat width default wide full width messages composer 대화 폭 기본 넓게 전체 채팅 너비 메시지 입력창",
             "group threads by project sidebar 프로젝트별로 대화 묶기 사이드바 그룹화",
             "compact sidebar 간결한 사이드바",
+            "default diff file state collapsed expanded changes 변경 파일 기본 상태 접힘 펼침",
         ].into_iter().any(matches);
     }
     found

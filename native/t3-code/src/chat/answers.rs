@@ -3,12 +3,14 @@ use crate::locale::tr;
 use std::collections::HashMap;
 
 mod approval;
+mod minimum;
 
 #[derive(Default)]
 pub struct Answers {
     pub(super) private: super::private::Secret,
     request: String,
     approval: approval::Guard,
+    minimum: minimum::Checks,
     // First and last consecutive egui passes belonging to this visit.
     visit: Option<(u64, u64, Option<egui::Id>)>,
     typed: HashMap<String, String>,
@@ -70,7 +72,8 @@ impl Answers {
         if visit == pass {
             self.approval = approval::Guard::default();
         }
-        let gesture = if active && offer.is_some() {
+        let checks = self.minimum.observe(item, &mut self.selected, pass);
+        let gesture = if active && (offer.is_some() || checks.is_some()) {
             ui.input(|input| self.approval.observe(input))
         } else {
             approval::Gesture::None
@@ -85,31 +88,45 @@ impl Answers {
                     if button(ui,Icon::Stop,tr("Stop", "중지"),false).clicked(){result=Some(json!({"type":"thread.stop"}));}
                 });
             });
-            egui::ScrollArea::vertical().id_salt(req).max_height(210.).show(ui,|ui|{
+            // The parent initially offers the old composer height. Measuring
+            // against it here traps a new questionnaire in a 64pt viewport.
+            // Let auto_shrink measure the actual content, bounded by both
+            // the ordinary 210pt limit and room for the conversation above.
+            let body_height=if item["type"]=="user_input_request" {
+                (ui.clip_rect().height()-192.).clamp(64.,210.)
+            } else {64.};
+            egui::ScrollArea::vertical().id_salt(req).min_scrolled_height(body_height).max_height(210.).show(ui,|ui|{
                 if item["type"]=="user_input_request"{
                     let mut answers=json!({});
                     let mut complete=true;
                     for q in rows(item,"questions"){
                         let key=s(q,"id");
                         let multi=q["multiSelect"]==true;
+                        let minimum=minimum::limit(q);
                         ui.push_id(key,|ui|{
                             if let Some(title)=q["header"].as_str(){caption(ui,title);}
                             ui.label(s(q,"question"));
                             let answer=self.typed.entry(key.into()).or_default();
                             let chosen=self.selected.entry(key.into()).or_default();
-                            for option in rows(q,"options"){
+                            for (index,option) in rows(q,"options").iter().enumerate(){
                                 let label=s(option,"label");
                                 let value=option["value"].as_str().unwrap_or(label);
                                 let hint=s(option,"description");
                                 if multi{
                                     let mut marked=chosen.iter().any(|s|s==value);
-                                    if ui.checkbox(&mut marked,label).on_hover_text(hint).changed(){
+                                    let toggle=minimum::control(ui,minimum.and(checks),index,|ui|{
+                                        ui.checkbox(&mut marked,label).on_hover_text(hint)
+                                    });
+                                    if toggle.changed() && (minimum.is_none() || gesture.permits(&toggle)){
                                         if marked{chosen.push(value.to_owned());}else{chosen.retain(|v|v!=value);}
                                     }
                                 }else{ui.radio_value(answer,value.to_owned(),label).on_hover_text(hint);}
                             }
                             if q["allowCustomAnswer"]==true||rows(q,"options").is_empty(){
                                 ui.add(egui::TextEdit::singleline(answer).hint_text(tr("Type your answer", "직접 입력")).desired_width(f32::INFINITY));
+                            }
+                            if let Some(min)=minimum {
+                                complete &= minimum::ready(ui,item,q,chosen,min);
                             }
                             let mut all=chosen.clone();
                             if !answer.trim().is_empty(){all.push(answer.trim().to_string());}
@@ -123,7 +140,10 @@ impl Answers {
                     } else {
                         tr("Submit answer", "답변 보내기")
                     };
-                    if ui.add_enabled(complete,egui::Button::new(submit)).clicked(){
+                    let response=minimum::control(ui,checks,0,|ui|{
+                        ui.add_enabled(complete,egui::Button::new(submit))
+                    });
+                    if response.clicked() && (checks.is_none() || gesture.permits(&response)){
                         result=Some(json!({"type":"runtime-request.respond","requestId":req,"answers":answers}));
                     }
                 }else{

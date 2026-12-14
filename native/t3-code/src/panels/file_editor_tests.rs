@@ -27,6 +27,7 @@ fn pending() -> FileRead {
     FileRead {
         scope: FileScope {
             generation: 3,
+            access_at_read: 0,
             environment: "test".into(),
             project: "p".into(),
             cwd: "a".into(),

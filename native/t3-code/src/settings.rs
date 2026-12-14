@@ -66,6 +66,17 @@ mod setup;
 mod tasks;
 mod thread_project;
 
+// A damaged display option must not invalidate the rest of the window state.
+fn diff_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let wire: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    Ok(wire.as_bool().unwrap_or(true))
+}
+
+fn diff_filter<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let wire: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    Ok(wire.as_bool().unwrap_or(false))
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 #[serde(default)]
 pub struct Preferences {
@@ -76,6 +87,10 @@ pub struct Preferences {
     pub editor: String,
     pub voice: crate::voice::Preferences,
     pub compact: bool,
+    #[serde(rename = "diffFilesCollapsed", deserialize_with = "diff_default")]
+    pub(crate) diff_files_collapsed: bool,
+    #[serde(rename = "diffHideTestFiles", deserialize_with = "diff_filter")]
+    pub(crate) diff_hide_test_files: bool,
     #[serde(rename = "chatWidth")]
     pub(crate) chat_width: chat_width::ChatWidth,
     #[serde(rename = "sendShortcut")]
@@ -98,6 +113,8 @@ impl Default for Preferences {
             scale: 1.,
             editor: "file-manager".into(),
             compact: false,
+            diff_files_collapsed: true,
+            diff_hide_test_files: false,
             chat_width: Default::default(),
             send_shortcut: SendShortcut::default(),
             auto_title: false,
@@ -995,6 +1012,12 @@ impl App {
                 .text(crate::locale::tr("Terminal font size", "터미널 글꼴")),
         );
         p.chat_width.controls(ui);
+        ui.horizontal_wrapped(|ui| {
+            use crate::locale::tr;
+            ui.label(tr("Default diff file state", "변경 파일 기본 상태"));
+            ui.selectable_value(&mut p.diff_files_collapsed, true, tr("Collapsed", "접힘"));
+            ui.selectable_value(&mut p.diff_files_collapsed, false, tr("Expanded", "펼침"));
+        });
         ui.checkbox(
             &mut p.grouped,
             crate::locale::tr("Group threads by project", "프로젝트별로 대화 묶기"),
@@ -1013,6 +1036,7 @@ impl App {
             p.scale = initial.scale;
             p.terminal_font = initial.terminal_font;
             p.chat_width = initial.chat_width;
+            p.diff_files_collapsed = initial.diff_files_collapsed;
         }
     }
 

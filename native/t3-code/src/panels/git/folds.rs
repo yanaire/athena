@@ -2,10 +2,13 @@
 //! rows in patch order. Don't guess a path or silently hide an unmatched line.
 use super::*;
 use egui::{Button, Event, Id, Key, PointerButton, UiBuilder};
-use std::{collections::HashSet, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 #[derive(Default)]
-pub(super) struct Folds(Vec<(Id, HashSet<Id>)>);
+pub(super) struct Folds(Vec<(Id, HashMap<Id, bool>)>);
 
 struct File<'a> {
     path: &'a str,
@@ -98,6 +101,8 @@ fn sections<'a>(files: &'a [Value], lines: &[&str]) -> Option<Vec<File<'a>>> {
     (start == lines.len() && !out.is_empty()).then_some(out)
 }
 
+mod filter;
+pub(super) use filter::test_file;
 pub(super) mod patch;
 
 fn toggle(ui: &mut Ui, key: Id, button: Button<'_>, hint: &str) -> bool {
@@ -150,18 +155,37 @@ fn toggle(ui: &mut Ui, key: Id, button: Button<'_>, hint: &str) -> bool {
 }
 
 impl Folds {
-    // A bounded window-local cache of expanded path IDs. Newly encountered
-    // paths default to folded. Never store, fingerprint or re-fetch file text.
-    fn expanded(&mut self, scope: Id, files: &[File<'_>]) -> &mut HashSet<Id> {
+    // Record a snapshot only on a deliberate toggle. Seen but untouched scopes
+    // follow Appearance. New paths also follow it until the next manual fold.
+    // Never store, fingerprint or re-fetch file text.
+    fn choices(&mut self, scope: Id, files: &[File<'_>]) -> &mut HashMap<Id, bool> {
         let index = self.0.iter().position(|e| e.0 == scope);
-        let mut open = index.map(|i| self.0.remove(i).1).unwrap_or_default();
-        if !open.is_empty() {
+        let mut old = index.map(|i| self.0.remove(i).1).unwrap_or_default();
+        if !old.is_empty() {
             let known: HashSet<_> = files.iter().map(|f| f.key).collect();
-            open.retain(|id| known.contains(id));
+            old.retain(|id, _| known.contains(id));
         }
-        self.0.truncate(7);
-        self.0.push((scope, open));
+        // Recency is ascending. Make room by evicting the oldest view,
+        // not the one the user just left.
+        if self.0.len() >= 8 {
+            self.0.remove(0);
+        }
+        self.0.push((scope, old));
         &mut self.0.last_mut().unwrap().1
+    }
+
+    fn expanded(choices: &HashMap<Id, bool>, files: &[File<'_>], collapsed: bool) -> HashSet<Id> {
+        files
+            .iter()
+            .filter(|f| choices.get(&f.key).copied().unwrap_or(!collapsed))
+            .map(|f| f.key)
+            .collect()
+    }
+
+    fn remember(choices: &mut HashMap<Id, bool>, files: &[File<'_>], open: &HashSet<Id>) {
+        // Keep prior choices for hidden tests. choices() already removes
+        // paths no longer present in the full metadata.
+        choices.extend(files.iter().map(|f| (f.key, open.contains(&f.key))));
     }
 
     pub(super) fn show(
@@ -171,6 +195,7 @@ impl Folds {
         metadata: &[Value],
         lines: &[&str],
         height: f32,
+        prefs: &mut crate::settings::Preferences,
     ) -> bool {
         // egui's scroll viewport won't shrink below 64 pt. Keep the raw
         // view rather than pushing its last lines below the panel clip.
@@ -184,10 +209,58 @@ impl Folds {
         {
             return false;
         }
-        let Some(files) = sections(metadata, lines) else {
+        let Some(mut files) = sections(metadata, lines) else {
             return false;
         };
-        let open = self.expanded(scope, &files);
+        let tests = files.iter().filter(|f| test_file(f.path)).count();
+        let hide = prefs.diff_hide_test_files;
+        let reset_filter = if tests > 0 {
+            // If the filter would obscure its own reset action, retain the
+            // existing full raw view instead of concealing any file.
+            if room.height()
+                < 64.
+                    + 2. * (row + ui.spacing().item_spacing.y)
+                    + ui.spacing().scroll.allocated_width()
+            {
+                return false;
+            }
+            let label = if hide {
+                message!("Show tests ({tests} hidden)", "숨긴 테스트 {tests}개 표시")
+            } else {
+                message!("Hide test files ({tests})", "테스트 파일 {tests}개 숨기기")
+            };
+            let tooltip = if hide {
+                tr(
+                    "Restore test files and mocks. Copy includes all files.",
+                    "테스트와 모의 파일을 다시 표시합니다. 복사에는 모든 파일이 포함됩니다.",
+                )
+            } else {
+                tr(
+                    "Hide tests and mocks in this view only. Copy includes all files.",
+                    "테스트와 모의 파일을 보기에서만 숨깁니다. 복사에는 모든 파일이 포함됩니다.",
+                )
+            };
+            toggle(
+                ui,
+                scope.with(("test-filter", hide)),
+                Button::new(label).small().truncate(),
+                tooltip,
+            )
+        } else {
+            false
+        };
+        let choices = self.choices(scope, &files);
+        if hide && tests > 0 {
+            files.retain(|f| !test_file(f.path));
+        }
+        if reset_filter {
+            prefs.diff_hide_test_files = !hide;
+            ui.ctx().request_repaint();
+        }
+        if files.is_empty() {
+            return true;
+        }
+        let mut open = Self::expanded(choices, &files, prefs.diff_files_collapsed);
         let all = if open.is_empty() {
             tr("Expand all files", "모든 파일 펼치기")
         } else {
@@ -195,7 +268,7 @@ impl Folds {
         };
         let change_all = toggle(
             ui,
-            scope.with("all"),
+            scope.with(("all", hide)),
             Button::new(all).small().truncate(),
             all,
         );
@@ -207,7 +280,7 @@ impl Folds {
                 .sum::<usize>();
         let mut change = None;
         let viewport = egui::ScrollArea::both()
-            .id_salt(("change-body", scope))
+            .id_salt(("change-body", scope, hide))
             .auto_shrink([false, false])
             .show_rows(ui, height, count, |ui, range| {
                 let mut row = 0;
@@ -250,6 +323,10 @@ impl Folds {
                     }
                 }
             });
+        if reset_filter {
+            egui::scroll_area::State::default().store(ui.ctx(), viewport.id);
+            return true;
+        }
         if change_all {
             // Only a bulk change discards this view's offset and momentum.
             egui::scroll_area::State::default().store(ui.ctx(), viewport.id);
@@ -264,6 +341,7 @@ impl Folds {
             open.insert(id);
         }
         if change_all || change.is_some() {
+            Self::remember(choices, &files, &open);
             ui.ctx().request_repaint();
         }
         true

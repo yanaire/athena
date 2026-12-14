@@ -10,6 +10,7 @@ use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
 mod alternate;
+mod appearance;
 pub(crate) mod areas;
 mod binding_labels;
 mod favorites;
@@ -241,6 +242,7 @@ struct PaletteVisit {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum PaletteTarget {
     Command(&'static str),
+    NewThreadIn(egui::Id),
     Thread {
         project: String,
         root: String,
@@ -248,24 +250,33 @@ enum PaletteTarget {
     },
 }
 
+// Presentation never participates in target identity or keyboard selection.
+enum PaletteLabel<'a> {
+    Line(String),
+    Recent { title: &'a str, project: &'a str },
+}
+
 impl PaletteVisit {
     fn show_recent(&self, query: &str) -> bool {
         !self.archived && query.trim().is_empty()
     }
 
-    fn results(
+    fn results<'a>(
         &self,
         query: &str,
         config: &Value,
-        shell: &Value,
+        shell: &'a Value,
         forge: bool,
-    ) -> Vec<(PaletteTarget, String)> {
+    ) -> Vec<(PaletteTarget, PaletteLabel<'a>)> {
         let mut entries = Vec::new();
         for (cmd, title) in palette_actions(query, forge) {
             // egui-winit turns even Mod+Shift+C into Event::Copy. Do not
             // advertise that inherited chord as a working PR action.
             if forge && cmd == "thread.copyReference" {
-                entries.push((PaletteTarget::Command(cmd), title.to_owned()));
+                entries.push((
+                    PaletteTarget::Command(cmd),
+                    PaletteLabel::Line(title.to_owned()),
+                ));
                 continue;
             }
             let shortcut = rows(config, "keybindings")
@@ -279,7 +290,7 @@ impl PaletteVisit {
             } else {
                 format!("{title}      {shortcut}")
             };
-            entries.push((PaletteTarget::Command(cmd), name));
+            entries.push((PaletteTarget::Command(cmd), PaletteLabel::Line(name)));
         }
         // Native shell snapshots are local and may omit environmentId. If
         // present, the shell, project and thread must all name this visit.
@@ -323,20 +334,29 @@ impl PaletteVisit {
             }
             Some((owner, row))
         });
-        let append = |(owner, row): (&Value, &Value)| {
-            let title = format!("{}   /   {}", s(owner, "title"), s(row, "title"));
-            if query.is_empty() || title.to_lowercase().contains(&query) {
-                entries.push((
-                    PaletteTarget::Thread {
-                        project: s(row, "projectId").into(),
-                        root: s(owner, "workspaceRoot").into(),
-                        thread: s(row, "id").into(),
-                    },
-                    title,
-                ));
-            }
+        let recent = self.show_recent(&query);
+        let append = |(owner, row): (&'a Value, &'a Value)| {
+            let project = s(owner, "title");
+            let title = s(row, "title");
+            let label = if recent {
+                PaletteLabel::Recent { title, project }
+            } else {
+                let line = recent::full_name(project, title);
+                if !query.is_empty() && !line.to_lowercase().contains(&query) {
+                    return;
+                }
+                PaletteLabel::Line(line)
+            };
+            entries.push((
+                PaletteTarget::Thread {
+                    project: s(row, "projectId").into(),
+                    root: s(owner, "workspaceRoot").into(),
+                    thread: s(row, "id").into(),
+                },
+                label,
+            ));
         };
-        if self.show_recent(&query) {
+        if recent {
             if shell["archivedAt"].is_null() {
                 recent::ranked(candidates, &self.thread, &config["settings"]).for_each(append);
             }
@@ -394,6 +414,7 @@ impl PermissionRequest {
 
 #[derive(Default)]
 pub struct Commands {
+    appearance_notice: Option<appearance::Notice>,
     settle: settle::Guard,
     stop: settle::Guard,
     copy_pr: settle::Guard,
@@ -1016,6 +1037,18 @@ impl App {
                 continue;
             }
             let command = binding.map(|b| s(b, "command").to_owned());
+            // The file and chat share the resolved Find shortcut, never
+            // the query. An expired document does not redirect to chat.
+            if command.as_deref() == Some("chat.find")
+                && self.tools.panel == Panel::Files
+                && self.tools.owns_file_find_keys(ctx)
+            {
+                if single_key && !repeat && self.allow_file_find(ctx) {
+                    self.tools.focus_file_find(ctx);
+                }
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
             if let Some(action) = command.as_deref()
                 && areas::handles(action)
                 && self.tools.panel == Panel::None
@@ -1136,6 +1169,13 @@ impl App {
                 ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
             }
+            if command.as_deref() == Some("appearance.cycle") {
+                if single_key && !repeat && appearance::clean_chord(ctx) {
+                    self.perform(ctx, "appearance.cycle");
+                }
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
             if command.as_deref() == Some("thread.editQueuedMessage") {
                 if single_key && self.request_queued_edit(ctx, repeat) {
                     ctx.input_mut(|i| i.consume_key(mods, key));
@@ -1224,6 +1264,36 @@ impl App {
         }
     }
 
+    fn allow_file_find(&self, ctx: &Context) -> bool {
+        self.owns_file()
+            && !self.commands.find
+            && self.commands.new_thread.is_none()
+            && self.commands.permission_request.is_none()
+            && !self.jobs.busy(Job::Read)
+            && !self.permission_pending()
+            && !self.forge.open()
+            && !self.stash_open
+            && !self.guest.dialog_open()
+            && !self.inbox.tag_dialog_open()
+            && !self.tools.review.dialog_open()
+            && !self.outputs_sheet_layout(ctx)
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+            && ctx.input(|i| {
+                i.focused
+                    && !i.pointer.any_down()
+                    && i.raw.dropped_files.is_empty()
+                    && i.raw.events.iter().all(|event| {
+                        matches!(
+                            event,
+                            egui::Event::Key { .. }
+                                | egui::Event::PointerMoved(_)
+                                | egui::Event::MouseMoved(_)
+                        )
+                    })
+            })
+    }
+
     fn palette_visit(&self) -> PaletteVisit {
         PaletteVisit {
             environment: s(&self.config["environment"], "environmentId").into(),
@@ -1300,7 +1370,7 @@ impl App {
             "scheduledTasks.open"=>self.open_settings(7),
             "workflows.open"=>self.open_settings(8),
             "diagnostics.open"=>self.open_settings(5),
-            "appearance.cycle"=>self.settings.prefs.theme=if ctx.theme()==egui::Theme::Dark{"light"}else{"dark"}.into(),
+            "appearance.cycle"=>self.commands.appearance_notice=Some(appearance::cycle(ctx,&mut self.settings.prefs.theme)),
             "chat.find"=>self.commands.open_find(ctx,self.find_visit()),
             "projectSearch.toggle"|"filePicker.toggle"=>{
                 self.tools.panel=Panel::Files;
@@ -1384,12 +1454,14 @@ impl App {
             self.new_thread_window(ctx);
         } else if self.commands.palette {
             let visit = self.palette_visit();
+            let project_offer = self.palette_project_offer(ctx);
             if let Some(target) =
                 self.commands
-                    .palette_window(ctx, &visit, &self.config, &self.shell)
+                    .palette_window(ctx, &visit, &self.config, &self.shell, project_offer)
                 && self.palette_visit() == visit
             {
                 match target {
+                    PaletteTarget::NewThreadIn(stamp) => self.open_palette_projects(ctx, stamp),
                     PaletteTarget::Command("thread.copyReference")
                         if self.commands.forge_palette != self.forge.open() => {}
                     PaletteTarget::Command("composer.mode") => {
@@ -1423,6 +1495,11 @@ impl App {
             let visit = self.find_visit();
             self.commands.find_window(ctx, &self.detail, covered, visit);
         }
+        appearance::paint(
+            ctx,
+            &self.settings.prefs.theme,
+            &mut self.commands.appearance_notice,
+        );
     }
 
     pub fn shortcut_settings(&mut self, ui: &mut Ui) {
@@ -1488,6 +1565,7 @@ impl Commands {
         visit: &PaletteVisit,
         config: &Value,
         shell: &Value,
+        project_offer: Option<egui::Id>,
     ) -> Option<PaletteTarget> {
         let sequence = shell["snapshotSequence"].as_u64();
         if self.palette_visit.as_ref() != Some(visit) || sequence < self.palette_sequence {
@@ -1506,6 +1584,8 @@ impl Commands {
                     )
                 })
             });
+        // Inspect the whole activation before the field consumes any keys.
+        let can_pick_project = project_offer.is_some() && new_thread::palette_activation(ctx);
         let modal = egui::Modal::new(egui::Id::new("command-palette")).show(ctx, |ui| {
             ui.set_width(515_f32.min(ctx.content_rect().width() - 100.));
             let field = ui.add(
@@ -1521,7 +1601,24 @@ impl Commands {
                 field.request_focus();
                 self.auto_focus = false;
             }
-            let entries = visit.results(&self.query, config, shell, self.forge_palette);
+            let mut entries = visit.results(&self.query, config, shell, self.forge_palette);
+            if let Some(stamp) = project_offer
+                && visit.show_recent(&self.query)
+                && !self.forge_palette
+            {
+                // A submenu, not a bindable command. Keep the default Enter
+                // action and every existing command ahead of the new entry.
+                let at = entries.partition_point(|(t, _)| matches!(t, PaletteTarget::Command(_)));
+                entries.insert(
+                    at,
+                    (
+                        PaletteTarget::NewThreadIn(stamp),
+                        PaletteLabel::Line(
+                            tr("New thread in...", "다음에서 새 스레드...").to_owned(),
+                        ),
+                    ),
+                );
+            }
             if entries.is_empty() {
                 self.highlighted = None;
                 caption(
@@ -1563,6 +1660,7 @@ impl Commands {
                         let active = cursor == Some(i);
                         let icon = match key {
                             PaletteTarget::Thread { .. } => Icon::Chat,
+                            PaletteTarget::NewThreadIn(_) => Icon::Folder,
                             PaletteTarget::Command(_) => Icon::Arrow,
                         };
                         let guard = match key {
@@ -1585,7 +1683,12 @@ impl Commands {
                                     if guard.as_ref().is_some_and(|g| !g.listed()) {
                                         ui.disable();
                                     }
-                                    row(ui, icon, text, active)
+                                    match text {
+                                        PaletteLabel::Line(line) => row(ui, icon, line, active),
+                                        PaletteLabel::Recent { title, project } => {
+                                            recent::thread_row(ui, title, project, active)
+                                        }
+                                    }
                                 },
                             )
                             .inner;
@@ -1605,6 +1708,11 @@ impl Commands {
                                     && response.rect.contains(pos)
                                     && ui.clip_rect().contains(pos)
                             });
+                        if matches!(key, PaletteTarget::NewThreadIn(_))
+                            && (!can_pick_project || reset || !visible)
+                        {
+                            continue;
+                        }
                         let picked = !composing && (clicked || (active && enter && visible));
                         if guard.is_some_and(|g| !g.palette_pick(&response, picked)) {
                             continue;
@@ -1650,6 +1758,7 @@ mod palette_tests {
         shell: Value,
         second: Pos2,
         chosen: Vec<PaletteTarget>,
+        project_offer: Option<egui::Id>,
     }
 
     impl Menu {
@@ -1671,6 +1780,7 @@ mod palette_tests {
                 ]}),
                 second: Pos2::ZERO,
                 chosen: vec![],
+                project_offer: None,
             };
             m.commands.open_palette(m.visit.clone(), &m.shell);
             for _ in 0..4 {
@@ -1703,6 +1813,7 @@ mod palette_tests {
                             &self.visit,
                             &Value::Null,
                             &self.shell,
+                            self.project_offer,
                         )
                     {
                         self.chosen.push(choice);
@@ -1747,6 +1858,43 @@ mod palette_tests {
                 "{:?}",
                 self.chosen
             );
+        }
+    }
+
+    #[test]
+    fn palette_project_submenu_follows_commands_and_never_falls_back_on_reentry() {
+        for withdrawn in [false, true] {
+            let mut m = Menu::new();
+            m.commands.open_palette(m.visit.clone(), &m.shell);
+            let stamp = egui::Id::new("offer");
+            m.project_offer = Some(stamp);
+            for _ in 0..4 {
+                m.frame(vec![]);
+            }
+            assert_eq!(
+                m.commands.highlighted,
+                Some(PaletteTarget::Command(COMMANDS[0].0))
+            );
+            m.commands.highlighted = Some(PaletteTarget::Command(COMMANDS.last().unwrap().0));
+            m.frame(vec![key(Key::ArrowDown)]);
+            for _ in 0..26 {
+                m.frame(vec![]);
+            }
+            assert_eq!(
+                m.commands.highlighted,
+                Some(PaletteTarget::NewThreadIn(stamp))
+            );
+            if withdrawn {
+                m.project_offer = None;
+                m.frame(vec![]);
+                m.project_offer = Some(stamp);
+            }
+            m.frame(vec![key(Key::Enter)]);
+            if withdrawn {
+                assert!(m.chosen.is_empty());
+            } else {
+                assert_eq!(m.chosen, [PaletteTarget::NewThreadIn(stamp)]);
+            }
         }
     }
 

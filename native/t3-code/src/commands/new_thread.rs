@@ -371,7 +371,39 @@ impl Chooser {
     }
 }
 
+pub(super) fn palette_activation(ctx: &Context) -> bool {
+    matches!(
+        input(ctx),
+        Input::Key(Key::Enter | Key::Space) | Input::Pointer(false)
+    )
+}
+
 impl App {
+    pub(super) fn palette_project_offer(&self, ctx: &Context) -> Option<Id> {
+        if !self.commands.palette
+            || self.commands.new_thread.is_some()
+            || !self.commands.query.trim().is_empty()
+        {
+            return None;
+        }
+        let list = self.thread_destinations(ctx, Anchor::Shortcut)?;
+        Some(list.stamp.with(list.sequence))
+    }
+
+    pub(super) fn open_palette_projects(&mut self, ctx: &Context, stamp: Id) {
+        // palette_window has dismissed the root. Keep its input barrier up
+        // through the next pass but never take the single-project fast path.
+        self.commands.palette = true;
+        if let Some(list) = self.thread_destinations(ctx, Anchor::Shortcut)
+            && list.stamp.with(list.sequence) == stamp
+        {
+            self.choose_thread_project(ctx, list, Anchor::Shortcut);
+            ctx.request_repaint();
+        } else {
+            self.commands.palette = false;
+        }
+    }
+
     fn thread_destinations(&self, ctx: &Context, anchor: Anchor) -> Option<Projects> {
         let visit = self.palette_visit();
         let default_mode = self.config["settings"]["defaultRuntimeMode"]
@@ -394,6 +426,22 @@ impl App {
                     )
             }
         };
+        // egui reports the previous pass's top layer. Only an actual root
+        // palette visit and its first chooser pass may own that layer.
+        let from_palette = anchor == Anchor::Shortcut && self.commands.palette;
+        let modal = ctx.memory(|m| m.top_modal_layer().map(|layer| layer.id));
+        if from_palette {
+            if self.archived
+                || self.commands.forge_palette
+                || self.commands.ime_active()
+                || self.commands.palette_visit.as_ref() != Some(&visit)
+                || modal != Some(Id::new("command-palette"))
+            {
+                return None;
+            }
+        } else if modal.is_some_and(|id| id != Id::new("sidebar-new-thread-in")) {
+            return None;
+        }
         if blocked
             || self.composer_covered()
             || self.commands.find
@@ -412,10 +460,6 @@ impl App {
             || self.pending_sync
             || self.commands.permission_request.is_some()
             || !ctx.input(|i| i.focused)
-            || ctx.memory(|m| {
-                m.top_modal_layer()
-                    .is_some_and(|layer| layer.id != Id::new("sidebar-new-thread-in"))
-            })
             || egui::Popup::is_any_open(ctx)
             || !self.jobs.provider_catalog_ready(visit.clock)
             || Policy::from_config(&self.config).mode_denied(default_mode)
@@ -544,14 +588,17 @@ impl App {
     }
 
     fn choose_thread_project(&mut self, ctx: &Context, list: Projects, anchor: Anchor) {
-        let pass = ctx.cumulative_pass_nr();
+        let seen = ctx.cumulative_pass_nr();
+        // Sidebar and shortcut render later in this same pass. A submenu
+        // replaces the root on the next pass, which must also ignore input.
+        let pass = seen.saturating_add(u64::from(self.commands.palette));
         // Share the palette input barrier, not its command search or bindings.
         let chooser = Chooser {
             stamp: list.stamp,
             sequence: list.sequence,
             anchor,
             pass,
-            seen: pass,
+            seen,
             search: String::new(),
             cursor: 0,
         };
@@ -566,11 +613,14 @@ impl App {
         };
         let pass = ctx.cumulative_pass_nr();
         let visible = self.commands.palette && chooser.anchor.live(chooser.seen, pass);
+        self.commands.palette = visible && chooser.pass == pass && chooser.seen != pass;
         chooser.seen = pass;
+        let list = visible
+            .then(|| self.thread_destinations(ctx, chooser.anchor))
+            .flatten();
         self.commands.palette = false;
         let field = chooser.field();
-        if visible
-            && let Some(list) = self.thread_destinations(ctx, chooser.anchor)
+        if let Some(list) = list
             && list.stamp == chooser.stamp
             && list.sequence >= chooser.sequence
         {
