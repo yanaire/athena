@@ -11,14 +11,60 @@ pub(super) struct Reveal {
     owner: Option<Id>,
     pending: bool,
     ready: bool,
+    via_search: bool,
+    control: Option<(u64, Id, egui::Rect)>,
 }
 
 impl Reveal {
+    // A refocus or clear gesture on the real query widget is not a
+    // manual scroll. Follow only an uninterrupted primary click on the
+    // same live widget. Never consume input or request focus here.
+    pub(super) fn search_control(&mut self, r: &Response) {
+        use egui::{Event, PointerButton::Primary};
+        if !self.via_search
+            || !self.pending
+            || !r.enabled()
+            || !(r.is_pointer_button_down_on() || r.clicked_by(Primary))
+            || r.dragged()
+            || !super::menu::single_input(&r.ctx)
+        {
+            return;
+        }
+        let pass = r.ctx.cumulative_pass_nr();
+        let continued = self.control.is_some_and(|(previous, id, rect)| {
+            previous.checked_add(1) == Some(pass) && id == r.id && rect == r.interact_rect
+        });
+        let isolated = r.ctx.input(|i| {
+            i.modifiers.is_none()
+                && i.raw.dropped_files.is_empty()
+                && (i.pointer.primary_pressed() || continued)
+                && (i.pointer.primary_down() || i.pointer.primary_released())
+                && i.pointer.could_any_button_be_click()
+                && i.pointer
+                    .latest_pos()
+                    .is_some_and(|p| r.interact_rect.contains(p))
+                && i.raw.events.iter().all(|e| match e {
+                    Event::PointerMoved(_) | Event::MouseMoved(_) => true,
+                    Event::PointerButton {
+                        button: Primary,
+                        modifiers,
+                        pos,
+                        ..
+                    } => modifiers.is_none() && r.interact_rect.contains(*pos),
+                    _ => false,
+                })
+        });
+        if isolated {
+            self.control = Some((pass, r.id, r.interact_rect));
+        }
+    }
+
     fn observe(&mut self, pass: u64, visit: Id) -> bool {
         self.ready = false;
         let remounted = self.pass.replace(pass).and_then(|p| p.checked_add(1)) != Some(pass);
         if self.visit.replace(visit) != Some(visit) {
             self.pending = true;
+            self.via_search = false;
             self.owner = None;
             self.profile = None;
         }
@@ -38,6 +84,17 @@ impl App {
         self.inbox.reveal = Reveal {
             pass: self.inbox.reveal.pass,
             visit: Some(self.reveal_visit()),
+            ..Reveal::default()
+        };
+    }
+
+    // Only a successful search switch can grant this one-visit exception.
+    pub(super) fn defer_search_reveal(&mut self) {
+        self.inbox.reveal = Reveal {
+            pass: self.inbox.reveal.pass,
+            visit: Some(self.reveal_visit()),
+            pending: true,
+            via_search: true,
             ..Reveal::default()
         };
     }
@@ -70,14 +127,17 @@ impl App {
                 return;
             }
         }
+        let search_input = state.via_search && state.control.is_some_and(|(p, _, _)| p == pass);
+        if self.query.trim().is_empty() {
+            state.via_search = false;
+        }
         // The user's scroll, pointer gesture or explicit disclosure wins
         // even if the selected row is still waiting for its shell.
         if self.archived
             || self.thread.trim().is_empty()
             || self.inbox.filtered()
             || ctx.input(|i| {
-                i.pointer.any_down()
-                    || i.pointer.any_released()
+                (i.pointer.any_down() || i.pointer.any_released()) && !search_input
                     || i.raw_scroll_delta != egui::Vec2::ZERO
                     || i.smooth_scroll_delta != egui::Vec2::ZERO
                     || i.key_pressed(Key::Enter)
@@ -85,6 +145,7 @@ impl App {
             })
         {
             self.inbox.reveal.pending = false;
+            self.inbox.reveal.via_search = false;
             return;
         }
         // A search result is not an active list row. Don't compete with

@@ -15,6 +15,7 @@ mod appearance_menu;
 pub(crate) mod areas;
 mod binding_labels;
 mod favorites;
+mod file_picker;
 pub(crate) mod find;
 mod jump_hints;
 mod keyboard;
@@ -424,6 +425,7 @@ impl PermissionRequest {
 pub struct Commands {
     appearance_notice: Option<appearance::Notice>,
     appearance_page: Option<appearance_menu::Page>,
+    files: Option<file_picker::Page>,
     settle: settle::Guard,
     stop: settle::Guard,
     copy_pr: settle::Guard,
@@ -460,6 +462,7 @@ pub struct Commands {
     palette_sequence: Option<u64>,
     highlighted: Option<PaletteTarget>,
     auto_focus: bool,
+    repeat_escape: bool,
 }
 
 fn key_id(key: Key) -> String {
@@ -871,6 +874,7 @@ impl App {
             self.commands.permission_request = None;
         }
         let ime = self.commands.begin_keyboard_frame(ctx, &self.thread);
+        self.commands.ignore_held_escape(ctx);
         let forge_was_open = self.forge.open();
         let pr_owner = reference::observe(self, ctx);
         let stop_owner = stop::observe(self, ctx);
@@ -890,6 +894,10 @@ impl App {
         }
         if ime || displaced || permission_closed || self.composer_covered() || self.rename.is_some()
         {
+            return;
+        }
+        if self.commands.palette && self.commands.files.is_some() {
+            self.file_picker_keys(ctx);
             return;
         }
         if self.commands.palette || self.commands.picker.open() {
@@ -976,7 +984,7 @@ impl App {
             && new_thread::cancel_mixed(ctx, |key, mods| {
                 self.shortcut_binding(key, mods, requires_modifier, editable)
                     .active
-                    .is_some_and(|b| b["command"] == "chat.new")
+                    .is_some_and(|b| matches!(s(b, "command"), "chat.new" | "filePicker.toggle"))
             })
         {
             return;
@@ -1175,6 +1183,13 @@ impl App {
                     .as_deref()
                     .is_some_and(|c| c.starts_with("composer.send"))
             {
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
+            if command.as_deref() == Some("filePicker.toggle") {
+                if single_key && !repeat && appearance::clean_chord(ctx) {
+                    self.open_file_picker(ctx, false);
+                }
                 ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
             }
@@ -1381,9 +1396,10 @@ impl App {
             "diagnostics.open"=>self.open_settings(5),
             "appearance.cycle"=>self.commands.appearance_notice=Some(appearance::cycle(ctx,&mut self.settings.prefs.theme)),
             "chat.find"=>self.commands.open_find(ctx,self.find_visit()),
-            "projectSearch.toggle"|"filePicker.toggle"=>{
+            "filePicker.toggle"=>self.open_file_picker(ctx,true),
+            "projectSearch.toggle"=>{
                 self.tools.panel=Panel::Files;
-                self.file_search(cmd=="projectSearch.toggle");
+                self.file_search(true);
             }
             "navigation.back" if self.forge.open()=>self.forge_back(),
             "navigation.back"=>self.history(true),
@@ -1459,7 +1475,9 @@ impl App {
         if self.commands.picker.open() {
             self.model_window_with_settings(ctx);
         }
-        if self.commands.new_thread.is_some() {
+        if self.commands.files.is_some() {
+            self.file_picker_window(ctx);
+        } else if self.commands.new_thread.is_some() {
             self.new_thread_window(ctx);
         } else if self.commands.palette {
             let visit = self.palette_visit();
@@ -1564,6 +1582,7 @@ impl Commands {
     fn open_palette(&mut self, visit: PaletteVisit, shell: &Value) {
         self.new_thread = None;
         self.appearance_page = None;
+        self.files = None;
         self.palette = true;
         self.picker.close();
         self.settle.open_palette();
@@ -1576,6 +1595,31 @@ impl Commands {
         self.highlighted = None;
         self.query.clear();
         self.auto_focus = true;
+    }
+
+    fn ignore_held_escape(&mut self, ctx: &Context) {
+        // The child took Esc. Never dismiss its parent via the same key repeat.
+        self.repeat_escape = self.palette
+            && ctx.input_mut(|i| {
+                let mut held = false;
+                i.events.retain(|e| {
+                    let repeat = matches!(
+                        e,
+                        egui::Event::Key {
+                            key: Key::Escape,
+                            pressed: true,
+                            repeat: true,
+                            ..
+                        }
+                    );
+                    held |= repeat;
+                    !repeat
+                });
+                held && i.focused
+                    && i.events.iter().all(|e| {
+                        matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))
+                    })
+            });
     }
 
     fn palette_window(
@@ -1611,8 +1655,13 @@ impl Commands {
         let activation = new_thread::palette_activation(ctx);
         let mut back = false;
         let child = self.appearance_page.is_some();
-        let returning =
-            self.auto_focus && self.highlighted == Some(PaletteTarget::Command("appearance.cycle"));
+        let returning = self.auto_focus
+            && matches!(
+                self.highlighted,
+                Some(PaletteTarget::Command(
+                    "appearance.cycle" | "filePicker.toggle"
+                ))
+            );
 
         let modal = egui::Modal::new(egui::Id::new("command-palette")).show(ctx, |ui| {
             ui.set_width(515_f32.min(ctx.content_rect().width() - 100.));
@@ -1629,7 +1678,15 @@ impl Commands {
                 )
             };
             let reset = self.auto_focus || field.changed();
-            if self.auto_focus {
+            // egui clears focus on Escape before shortcuts see the events.
+            // Recover only our own previously focused field on an isolated
+            // repeat, never steal focus from a new editor or a button.
+            if self.auto_focus
+                || (self.repeat_escape
+                    && !child
+                    && !composing
+                    && ctx.memory(|m| m.focused().is_none() && m.had_focus_last_frame(field.id)))
+            {
                 field.request_focus();
                 self.auto_focus = false;
             }
@@ -1756,7 +1813,7 @@ impl Commands {
                         key,
                         PaletteTarget::NewThreadIn(_)
                             | PaletteTarget::Appearance(_)
-                            | PaletteTarget::Command("appearance.cycle")
+                            | PaletteTarget::Command("appearance.cycle" | "filePicker.toggle")
                     ) && (!activation || reset || !visible || back)
                     {
                         continue;
@@ -1880,6 +1937,7 @@ mod palette_tests {
                 },
                 |ctx| {
                     self.commands.begin_keyboard_frame(ctx, &self.visit.thread);
+                    self.commands.ignore_held_escape(ctx);
                     if self.commands.palette
                         && let Some(choice) = self.commands.palette_window(
                             ctx,
@@ -1933,6 +1991,37 @@ mod palette_tests {
                 self.chosen
             );
         }
+    }
+
+    #[test]
+    fn returning_to_the_palette_while_escape_is_down_keeps_its_search_field() {
+        let mut m = Menu::new();
+        // The file chooser consumed the first press. Return to the parent
+        // without synthesizing a key release in between.
+        let _ = m.ctx.run(
+            RawInput {
+                events: vec![key(Key::Escape)],
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            },
+        );
+        m.commands.open_palette(m.visit.clone(), &m.shell);
+        m.frame(vec![]);
+        let field = m.ctx.memory(|memory| memory.focused()).unwrap();
+        for _ in 0..3 {
+            m.frame(vec![key(Key::Escape)]);
+            assert!(m.commands.palette && m.ctx.memory(|memory| memory.has_focus(field)));
+        }
+        let mut release = key(Key::Escape);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        m.frame(vec![release]);
+        m.frame(vec![Event::Paste("filePicker.toggle".into())]);
+        assert_eq!(m.commands.query, "filePicker.toggle");
+        assert!(m.chosen.is_empty());
     }
 
     fn open_modes() -> Menu {

@@ -128,6 +128,27 @@ impl Listing {
 }
 
 impl App {
+    pub(crate) fn open_picked_file(&mut self, path: &str) {
+        if self.tools.dirty()
+            || self.tools.saving.is_some()
+            || self.jobs.busy(Job::Read)
+            || self.jobs.busy(Job::Save)
+        {
+            return;
+        }
+        self.tools.panel = Panel::Files;
+        self.tools.focus_search = false;
+        if self.tools.file == path && self.owns_file() {
+            return;
+        }
+        self.tools.line = None;
+        self.load(
+            Job::Read,
+            "projects.readFile",
+            serde_json::json!({"cwd":self.cwd(),"relativePath":path}),
+        );
+    }
+
     pub(super) fn owns_file_rows(&self) -> bool {
         !self.jobs.busy(Job::Files)
             && self

@@ -7,6 +7,7 @@ use std::borrow::Cow;
 pub(crate) mod plan;
 mod segments;
 mod table_copy;
+mod table_layout;
 
 #[derive(Default)]
 struct Block<'a> {
@@ -168,13 +169,22 @@ impl Block<'_> {
             });
         }
     }
-    fn table(&mut self, ui: &mut Ui) {
+    fn table(&mut self, ui: &mut Ui, plain_reply: bool) {
         let table = std::mem::take(&mut self.table);
+        let layout = if plain_reply {
+            table_layout::Plan::for_lane(ui, &table)
+        } else {
+            None
+        };
         let width = (ui.available_width() / table.first().map_or(1, Vec::len).max(1) as f32 - 16.)
             .max(100.);
         egui::ScrollArea::horizontal()
             .id_salt(ui.next_auto_id())
             .show(ui, |ui| {
+                if let Some(layout) = layout {
+                    layout.show(ui, table);
+                    return;
+                }
                 egui::Grid::new(ui.next_auto_id())
                     .striped(true)
                     .max_col_width(width)
@@ -199,6 +209,7 @@ mod fence_title;
 mod json;
 #[cfg(test)]
 mod json_tests;
+mod md_preview;
 
 #[cfg(test)]
 mod wrap_tests;
@@ -314,6 +325,18 @@ pub(crate) fn code_gesture(input: &egui::InputState) -> bool {
 }
 
 fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>, highlight: bool) {
+    code_view(ui, lang, source, owner, highlight, None);
+}
+
+fn code_view(
+    ui: &mut Ui,
+    lang: &str,
+    source: &str,
+    owner: Option<egui::Id>,
+    highlight: bool,
+    preview: Option<egui::Id>,
+) {
+    let mut rendered = None;
     let mut wrapped = owner
         .is_some_and(|id| ui.data(|d| d.get_temp::<bool>(id.with("code-wrapped")).unwrap_or(true)));
     Frame::new()
@@ -344,28 +367,40 @@ fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>, hi
                         }
                         return;
                     };
-                    let wrap = wrap_button(ui, copy.rect, id, wrapped);
+                    let view = preview.filter(|_| md_preview::fits(ui, copy.rect));
+                    rendered = view.filter(|key| {
+                        ui.data(|d| d.get_temp::<bool>(key.with("open")).unwrap_or(false))
+                    });
+                    let wrap = rendered
+                        .is_none()
+                        .then(|| wrap_button(ui, copy.rect, id, wrapped));
+                    let toggle =
+                        view.map(|key| md_preview::button(ui, copy.rect, key, rendered.is_some()));
                     // Copy's automatic ID can be reused for a different code
                     // block. Retire held input on a visit change or mixed batch.
                     let slot = copy.id.with("code-header");
                     let pass = ui.ctx().cumulative_pass_nr();
-                    let hit = copy.clicked() != wrap.clicked();
+                    let mut clicks = [Some(&copy), wrap.as_ref(), toggle.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .filter(|r| r.clicked());
+                    let hit = clicks.next().filter(|_| clicks.next().is_none());
+                    let revision = view.unwrap_or(id);
                     let (held, clean) = ui.input(|i| {
                         let held = i.pointer.any_down();
-                        (held, (!held && !hit) || code_gesture(i))
+                        (held, (!held && hit.is_none()) || code_gesture(i))
                     });
                     let ready = ui.data_mut(|d| {
                         let same = d.get_temp::<(egui::Id, u64, bool)>(slot).is_some_and(
                             |(old, last, invalid)| {
-                                old == id && last.checked_add(1) == Some(pass) && !invalid
+                                old == revision && last.checked_add(1) == Some(pass) && !invalid
                             },
                         );
                         let ready = same && clean;
-                        d.insert_temp(slot, (id, pass, held && !ready));
+                        d.insert_temp(slot, (revision, pass, held && !ready));
                         ready && !held
                     });
-                    if ready && hit {
-                        let hit = if copy.clicked() { &copy } else { &wrap };
+                    if ready && let Some(hit) = hit {
                         if !ui.clip_rect().contains(hit.rect.center())
                             || hit.clicked_by(egui::PointerButton::Primary)
                                 && !hit
@@ -374,7 +409,11 @@ fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>, hi
                         {
                             return;
                         }
-                        if wrap.clicked() {
+                        if let Some(key) = view.filter(|key| *key == hit.id) {
+                            rendered = rendered.is_none().then_some(key);
+                            ui.data_mut(|d| d.insert_temp(key.with("open"), rendered.is_some()));
+                            ui.ctx().request_repaint();
+                        } else if !copy.clicked() {
                             wrapped = !wrapped;
                             ui.data_mut(|d| d.insert_temp(id.with("code-wrapped"), wrapped));
                             ui.ctx().request_repaint();
@@ -387,6 +426,10 @@ fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>, hi
                 });
             });
             ui.separator();
+            if let Some(key) = rendered {
+                md_preview::show(ui, key, source);
+                return;
+            }
             let area = if wrapped {
                 // An old horizontal offset must not clip the first wrapped frame.
                 egui::ScrollArea::vertical().horizontal_scroll_offset(0.)
@@ -757,17 +800,16 @@ fn render_blocks(
                 }
                 TagEnd::CodeBlock => {
                     let info = lang.take().unwrap_or_default();
-                    let highlight = code_owner.is_some_and(|(_, done)| done)
+                    let raw = &text[range];
+                    let owner = code_owner.map(|(owner, _)| owner.with(block_index));
+                    let completed = code_owner.is_some_and(|(_, done)| done)
                         && b.quote == 0
-                        && b.list.is_empty()
-                        && json.admit(&info, &source, &text[range]);
-                    code_block(
-                        ui,
-                        &info,
-                        &source,
-                        code_owner.map(|(owner, _)| owner.with(block_index)),
-                        highlight,
-                    );
+                        && b.list.is_empty();
+                    let highlight = completed && json.admit(&info, &source, raw);
+                    let preview = owner
+                        .filter(|_| completed && block_index == 0 && !mark.active())
+                        .and_then(|id| md_preview::key(id, text, raw, &info, &source));
+                    code_view(ui, &info, &source, owner, highlight, preview);
                     block_index += 1;
                     source.clear();
                 }
@@ -795,7 +837,7 @@ fn render_blocks(
                     let menu = offer.take().and_then(|(owner, align)| {
                         table_copy::Menu::prepare(ui, owner, &b.table, &align)
                     });
-                    b.table(ui);
+                    b.table(ui, menu.is_some());
                     if let Some(menu) = menu {
                         menu.show(ui);
                     } else if code_owner.is_some() {

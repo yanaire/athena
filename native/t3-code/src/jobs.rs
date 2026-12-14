@@ -95,6 +95,7 @@ pub enum Job {
     Config,
     Git,
     Files,
+    FilePicker,
     ComposerPath,
     Read,
     Save,

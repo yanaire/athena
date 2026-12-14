@@ -21,6 +21,17 @@ pub(super) fn full_name(project: &str, title: &str) -> String {
 }
 
 pub(super) fn thread_row(ui: &mut Ui, title: &str, project: &str, active: bool) -> Response {
+    item_row(ui, title, project, active, theme::Icon::Chat, "")
+}
+
+pub(super) fn item_row(
+    ui: &mut Ui,
+    title: &str,
+    project: &str,
+    active: bool,
+    icon: theme::Icon,
+    query: &str,
+) -> Response {
     // One focus and click target in the existing palette-row scope. The title
     // and subtitle truncate independently inside 20pt + 16pt line boxes.
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
@@ -41,10 +52,11 @@ pub(super) fn thread_row(ui: &mut Ui, title: &str, project: &str, active: bool) 
             (theme::ink(), Color32::TRANSPARENT)
         };
         p.rect_filled(rect, 7, bg);
-        theme::icon(ui, rect.min + vec2(17., 16.), theme::Icon::Chat, fg);
+        theme::icon(ui, rect.min + vec2(17., 16.), icon, fg);
         for (text, size, y, color) in [(title, 14., 16., fg), (project, 12., 34., theme::muted())] {
             let font = theme::heading::font(&p, size, false);
             let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+            super::file_picker::highlight(&p, &mut job, query, size);
             job.wrap.max_width = (rect.width() - 39.).max(1.);
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;

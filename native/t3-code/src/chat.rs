@@ -18,8 +18,10 @@ mod copy_button;
 mod landing;
 mod pages;
 mod reply_copy;
+mod suggestion_row;
 pub(crate) use pages::Pages;
 mod feedback;
+mod file_link;
 mod guest;
 mod permissions;
 mod private;
@@ -472,7 +474,7 @@ impl App {
                                 self.detail["thread"]["lineage"]["sideChat"]!=true,
                                 |ui|self.provider_label(ui,item),
                             );
-                            if let Some(file)=reply.file{opened=Some(file);}
+                            if let Some(file)=reply.file{opened=Some(file_link::reply(s(item,"text"),file));}
                             if reply.listen{speak=Some((s(item,"id").to_owned(),s(item,"text").to_owned()));}
                             if let Some(owner)=reply.fork{fork=Some((owner,s(item,"id").to_owned()));}
                             if reply.side{side_question=Some(s(item,"text").to_owned());}
@@ -484,7 +486,9 @@ impl App {
                             command_row::show(ui,item,self);
                         }
                         "reasoning"|"command_execution"|"todo_list"|"file_change"|"proposed_plan"=>{
-                            self.activity_row(ui,item,&mut opened,&mut use_plan,&mut recorded,mark);
+                            let mut from_activity=None;
+                            self.activity_row(ui,item,&mut from_activity,&mut use_plan,&mut recorded,mark);
+                            if let Some(file)=from_activity{opened=Some((file,None));}
                         }
                         "handoff_request"=>{
                             card().show(ui,|ui|{
@@ -569,7 +573,7 @@ impl App {
                                     ui.label(s(item,"prompt"));
                                     if let Some(result)=item["result"].as_str(){
                                         ui.separator();
-                                        if let Some(file)=crate::markdown::render(ui,result){opened=Some(file);}
+                                        if let Some(file)=crate::markdown::render(ui,result){opened=Some((file,None));}
                                     }
                                 });
                                 groups.observe_agent(ui,item,&details.header_response);
@@ -686,7 +690,7 @@ impl App {
         if let Some(n) = turn {
             self.show_checkpoint(n);
         }
-        if let Some(file) = opened {
+        if let Some((file, line)) = opened {
             if self.tools.dirty() {
                 self.error = Some(
                     crate::locale::tr(
@@ -697,11 +701,7 @@ impl App {
                 );
             } else {
                 self.tools.panel = Panel::Files;
-                self.load(
-                    Job::Read,
-                    "projects.readFile",
-                    json!({"cwd":self.cwd(),"relativePath":file.split('#').next()}),
-                );
+                self.read_panel_file(file.split('#').next().unwrap_or_default(), line);
             }
         } else if let Some(target) = recorded {
             self.open_recorded_change(ui.ctx(), target);
@@ -749,6 +749,7 @@ impl App {
             return;
         }
         if running
+            || self.queue.fresh
             || !self.draft.text.is_empty()
             || self.config["settings"]["promptSuggestionsEnabled"] != true
         {
@@ -769,30 +770,19 @@ impl App {
         let Some(text) = self.jobs.workspace.prompt_suggestion(&self.thread, run) else {
             return;
         };
-        let mut decision = take_suggestion(ui.ctx(), input_id);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(false, RichText::new(&text).color(accent()))
-                .on_hover_text(crate::locale::tr(
-                    "Tab or → to accept",
-                    "Tab 또는 →로 입력하기",
-                ))
-                .clicked()
-            {
-                decision = Some(Decision::Accept);
-            }
-            chip(ui, "Tab · →", muted());
-            if button(ui, Icon::Close, "", false)
-                .on_hover_text(crate::locale::tr(
-                    "Dismiss suggestion · Esc",
-                    "이 추천 닫기 · Esc",
-                ))
-                .clicked()
-            {
-                decision = Some(Decision::Dismiss);
-            }
-        });
-        match decision {
+        let owner = egui::Id::new((
+            "composer-suggestion",
+            s(&self.config["environment"], "environmentId"),
+            &self.project,
+            &self.thread,
+            self.generation,
+            &self.provider,
+            &self.model,
+            self.jobs.provider_clock(),
+            run,
+            &text,
+        ));
+        match suggestion_row::show(ui, input_id, owner, &text, self.commands.ime_active()) {
             Some(Decision::Accept) => {
                 insert_suggestion(ui.ctx(), input_id, &mut self.draft.text, text);
                 self.focus = true;

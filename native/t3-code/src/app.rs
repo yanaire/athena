@@ -466,7 +466,7 @@ impl App {
         }
     }
 
-    pub(crate) fn reply_fork_visit_active(&self, serial: u64) -> bool {
+    pub(crate) fn archive_visit_active(&self, serial: u64) -> bool {
         !self.archived && serial > self.archive_changed_through
     }
 
@@ -477,6 +477,10 @@ impl App {
 
     fn receive(&mut self, reply: Reply) {
         let job = reply.job;
+        if job == Job::FilePicker {
+            self.file_picker_response(reply);
+            return;
+        }
         if job == Job::ModelFavorite {
             self.favorite_reply(reply, self.archive_changed_through);
             return;

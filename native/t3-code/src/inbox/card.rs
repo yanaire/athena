@@ -432,7 +432,7 @@ pub(super) fn show(
         band(32., 20.),
         title,
         Face::Title(active),
-        if active {
+        if active || r.hovered() || r.has_focus() {
             ink()
         } else {
             ink().gamma_multiply(0.75)

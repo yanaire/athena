@@ -166,3 +166,148 @@ fn fallback_identity_includes_the_tail_and_visit_but_not_the_normal_copy_id() {
     single["attempts"] = Value::Null;
     assert_eq!(visible(&single), [0]);
 }
+
+// Native dispatch creates a user item *before* the provider binds. The old
+// session stays stopped; a resumed provider thread points at a second session.
+fn direct_sample(body: &str) -> Value {
+    let mut d = sample(&[body, " \n", ""]);
+    d["runs"][0]["ordinal"] = json!(1);
+    d["runs"][0]["userMessageId"] = json!("first");
+    let at = "2026-03-18T03:13:00Z";
+    for (field, row) in [
+        (
+            "runs",
+            json!({"id":"next","ordinal":2,"threadId":"t","rootNodeId":"n2","activeAttemptId":"a2",
+        "providerThreadId":"pt","providerInstanceId":"alt","userMessageId":"next-msg","requestedAt":at,
+        "status":"running","startedAt":at,"completedAt":null,"queueHeld":false,"freshContext":false,
+        "modelSelection":{"instanceId":"alt","model":"m"}}),
+        ),
+        (
+            "nodes",
+            json!({"id":"n2","rootNodeId":"n2","runId":"next","threadId":"t","kind":"root_turn",
+        "providerThreadId":"pt","providerTurnId":"v2","status":"running","startedAt":at,"completedAt":null}),
+        ),
+        (
+            "attempts",
+            json!({"id":"a2","runId":"next","attemptOrdinal":1,"rootNodeId":"n2","reason":"initial",
+        "providerInstanceId":"alt","providerThreadId":"pt","providerTurnId":"v2","status":"running","startedAt":at,"completedAt":null}),
+        ),
+        (
+            "providerSessions",
+            json!({"id":"a2","driver":"codex","providerInstanceId":"alt","status":"running"}),
+        ),
+        (
+            "messages",
+            json!({"id":"next-msg","role":"user","threadId":"t","runId":"next","nodeId":"n2",
+        "createdBy":"user","creationSource":"web","text":"question","streaming":false,"attachments":[],
+        "createdAt":at,"updatedAt":at}),
+        ),
+        (
+            "turnItems",
+            json!({"id":"turn-item:message:next-msg","messageId":"next-msg","ordinal":2_000_001,
+        "type":"user_message","createdBy":"user","creationSource":"web","inputIntent":"turn_start",
+        "freshContext":false,"attachments":[],"text":"question","threadId":"t","runId":"next","nodeId":"n2",
+        "status":"completed","providerThreadId":null,"completedAt":at,"updatedAt":at}),
+        ),
+    ] {
+        d[field].as_array_mut().unwrap().push(row);
+    }
+    d["providerThreads"] = json!([{"id":"pt","appThreadId":"t","providerInstanceId":"alt",
+        "providerSessionId":"a2","driver":"codex","status":"active","lastRunOrdinal":2}]);
+    d["providerTurns"] = json!([{"id":"v2","nodeId":"n2","providerThreadId":"pt",
+        "runAttemptId":"a2","ordinal":2,"startedAt":at,"completedAt":null,"status":"running"}]);
+    d
+}
+
+#[test]
+fn confirmed_prior_body_keeps_the_idle_id_while_the_next_user_turn_streams() {
+    let mut d = direct_sample(TEXT);
+    let idle = targets(&sample(&[TEXT, " \n", ""]), "env", "t", 1)[0];
+    assert!(idle.is_some());
+    assert_eq!(targets(&d, "env", "t", 1), [idle, None, None, None]);
+    d["turnItems"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"during","type":"assistant_message",
+        "threadId":"t","runId":"next","nodeId":"n2","streaming":true,"text":"partial"}));
+    assert_eq!(targets(&d, "env", "t", 1), [idle, None, None, None, None]);
+    assert_ne!(targets(&d, "env", "t", 2)[0], idle);
+    assert_ne!(targets(&d, "other", "t", 1)[0], idle);
+    d["turnItems"][2]["updatedAt"] = json!("2026-03-18T03:12:03Z");
+    assert_ne!(targets(&d, "env", "t", 1)[0], idle);
+}
+
+#[test]
+fn only_an_unambiguous_local_direct_followup_can_keep_an_empty_tail_target() {
+    let d = direct_sample(TEXT);
+    for (path, value) in [
+        ("/thread/activeProviderThreadId", json!("other")),
+        ("/thread/guestShare", json!({})),
+        ("/runs/0/status", json!("interrupted")),
+        ("/runs/1/status", json!("waiting")),
+        ("/runs/1/status", json!("starting")),
+        ("/runs/1/ordinal", json!(3)),
+        ("/runs/1/threadId", json!("other")),
+        ("/runs/1/providerInstanceId", json!("alt2")),
+        ("/runs/1/modelSelection/instanceId", json!("alt2")),
+        ("/runs/1/userMessageId", json!("other")),
+        ("/runs/1/queueHeld", json!(true)),
+        ("/nodes/1/runtimeRequestId", json!("pending")),
+        ("/attempts/1/reason", json!("retry")),
+        ("/attempts/1/attemptOrdinal", json!(2)),
+        ("/providerThreads/0/providerSessionId", json!("a")),
+        ("/providerSessions/1/driver", json!("other")),
+        ("/providerTurns/0/status", json!("interrupted")),
+        ("/turnItems/3/type", json!("notification")),
+        ("/turnItems/3/inputIntent", json!("steer")),
+        ("/turnItems/3/inputIntent", json!("queued_turn")),
+        ("/turnItems/3/inputIntent", Value::Null),
+        ("/turnItems/3/context", json!({"guest":{}})),
+        ("/turnItems/3/messageId", json!("wrong")),
+        ("/turnItems/3/createdBy", json!("system")),
+        ("/turnItems/3/creationSource", json!("mcp")),
+        ("/turnItems/3/environmentId", json!("other")),
+        ("/turnItems/3/nodeId", json!("n")),
+        ("/turnItems/1/generation", json!(99)),
+        ("/messages/0/generation", json!(99)),
+        ("/messages/3/createdBy", json!("agent")),
+        ("/messages/3/context", json!({"guest":{}})),
+        ("/turnItems/3/watchEvent", json!(true)),
+        ("/turnItems/3/role", json!("agent")),
+        ("/turnItems/3/attachments", json!([{}])),
+        ("/turnItems/3/ordinal", json!(2000002)),
+        ("/messages/3/scheduledTaskId", json!("job")),
+        ("/messages/3/text", json!("changed")),
+        ("/messages/3/generation", json!(2)),
+        ("/messages/3/runId", json!("r")),
+        ("/messages/1/attachments", json!([{}])),
+    ] {
+        let mut other = d.clone();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        other.pointer_mut(parent).unwrap()[key] = value;
+        assert!(visible(&other).is_empty(), "{path}");
+    }
+    for field in [
+        "nodes",
+        "runs",
+        "providerThreads",
+        "providerTurns",
+        "providerSessions",
+        "attempts",
+        "turnItems",
+        "messages",
+    ] {
+        let mut other = d.clone();
+        let list = other[field].as_array_mut().unwrap();
+        list.push(list.last().unwrap().clone());
+        assert!(visible(&other).is_empty(), "{field}");
+    }
+    for row in [
+        json!({"id":"extra","type":"notification"}),
+        json!({"id":"extra","runId":"next","type":"user_message","inputIntent":"steer"}),
+    ] {
+        let mut other = d.clone();
+        other["turnItems"].as_array_mut().unwrap().push(row);
+        assert!(visible(&other).is_empty());
+    }
+}

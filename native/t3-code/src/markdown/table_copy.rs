@@ -241,7 +241,7 @@ impl Menu {
         for cell in rows.iter().flatten() {
             id = id.with(&cell.text);
         }
-        // LayoutJob is moved into Grid below. Do not clone or cache that
+        // LayoutJob is moved into the table below. Do not clone or cache that
         // document. Construct temporary outputs only while this menu is open.
         let ready = Popup::is_id_open(ui.ctx(), id).then(|| Payload {
             markdown: markdown(rows, align),

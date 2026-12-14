@@ -186,7 +186,7 @@ impl Receipt {
     // sequence; it must not navigate a changed visit, retry or clear a draft.
     pub(super) fn follow(self, app: &App, data: &Value) -> bool {
         data["sequence"].as_u64().is_some_and(|n| n > 0)
-            && app.reply_fork_visit_active(self.serial)
+            && app.archive_visit_active(self.serial)
             && app.reply_fork_owner(&self.item) == Some(self.owner)
     }
 }

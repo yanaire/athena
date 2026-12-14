@@ -11,6 +11,7 @@ use std::{path::Path, time::Duration};
 mod athena_preview;
 pub(crate) mod browser;
 pub(crate) mod device;
+mod file_caret;
 mod file_copy;
 #[cfg(test)]
 mod file_editor_tests;
@@ -64,6 +65,7 @@ pub struct Tools {
     no_wrap: bool,
     toggle_wrap: bool,
     wrap_anchor: Option<egui::text::CCursor>,
+    file_caret: file_caret::Follow,
     file_find: file_find::FileFind,
     file_copy: Option<file_copy::Button>,
     search: String,
@@ -186,8 +188,10 @@ impl Tools {
                 ui.set_clip_rect(body);
             }
             let edit = editor.show(ui);
-            // Invalidate on the first edit, even if Undo restores the
-            // original text before the pending read gets here.
+            let follow =
+                self.file_owner.is_some() && !(fresh || jump || self.toggle_wrap || self.preview);
+            self.file_caret.observe(ui, &edit, viewport, follow);
+            // Even Undo must not resurrect an invalidated pending read.
             if edit.response.changed() {
                 self.file_copy = None;
                 self.opening = None;
@@ -632,6 +636,15 @@ impl App {
             .is_some_and(|owner| owner.current(self))
     }
 
+    pub(crate) fn read_panel_file(&mut self, path: &str, line: Option<u64>) {
+        self.tools.line = line;
+        self.load(
+            Job::Read,
+            "projects.readFile",
+            json!({"cwd":self.cwd(),"relativePath":path}),
+        );
+    }
+
     pub(crate) fn begin_file_read(&mut self, input: &Value) {
         self.tools.file_copy = None;
         let line = self.tools.line.take();
@@ -893,12 +906,7 @@ impl App {
             if let Some((path, line)) = open
                 && self.owns_file_rows()
             {
-                self.tools.line = Some(line);
-                self.load(
-                    Job::Read,
-                    "projects.readFile",
-                    json!({"cwd":self.cwd(),"relativePath":path}),
-                );
+                self.read_panel_file(&path, Some(line));
             }
             return;
         }
@@ -979,11 +987,7 @@ impl App {
                 self.tools.search.clear();
                 self.load_panel();
             } else {
-                self.load(
-                    Job::Read,
-                    "projects.readFile",
-                    json!({"cwd":self.cwd(),"relativePath":path}),
-                );
+                self.read_panel_file(&path, None);
             }
         }
         if let Some(note) = note

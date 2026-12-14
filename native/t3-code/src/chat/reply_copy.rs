@@ -62,6 +62,216 @@ impl<'a> Evidence<'a> {
         }
     }
 
+    // Projection::enqueue creates the user item before there is a bound
+    // session. Its providerThreadId can be null and streaming can be absent.
+    fn direct_prompt(
+        &self,
+        prompt: &Value,
+        run: &Value,
+        duplicates: &HashSet<&str>,
+    ) -> Option<&'a Value> {
+        let id = s(prompt, "id");
+        let mid = s(run, "userMessageId");
+        let msg = (*self.messages.get(mid)?)?;
+        let text = msg["text"].as_str()?;
+        let first = run["ordinal"]
+            .as_u64()?
+            .checked_mul(1_000_000)?
+            .checked_add(1)?;
+        (prompt["type"] == "user_message"
+            && prompt["inputIntent"] == "turn_start"
+            && prompt["status"] == "completed"
+            && settled(prompt)
+            && !id.trim().is_empty()
+            && !duplicates.contains(id)
+            && prompt["messageId"] == mid
+            && self.owners.get(mid)?.is_some()
+            && prompt["ordinal"] == first
+            && prompt["freshContext"] == false
+            && prompt["parentItemId"].is_null()
+            && msg["role"] == "user"
+            && msg["streaming"] == false
+            && !text.trim().is_empty()
+            && prompt["text"] == text
+            && !s(msg, "createdAt").trim().is_empty()
+            && msg["createdAt"] == run["requestedAt"]
+            && msg["updatedAt"] == msg["createdAt"]
+            && !s(prompt, "updatedAt").trim().is_empty()
+            && [prompt, msg].into_iter().all(|v| {
+                v["createdBy"] == "user"
+                    && v["creationSource"] == "web"
+                    && v["threadId"] == run["threadId"]
+                    && v["nodeId"] == run["rootNodeId"]
+                    && v["runId"] == run["id"]
+                    && v["attachments"].as_array().is_some_and(Vec::is_empty)
+                    && v.get("role").is_none_or(|r| r == "user")
+                    && v.get("inputIntent").is_none_or(|i| i == "turn_start")
+                    && v.get("streaming").is_none_or(|s| s == false)
+                    && (v["providerThreadId"].is_null()
+                        || v["providerThreadId"] == run["providerThreadId"])
+                    && ["attemptId", "runAttemptId"]
+                        .iter()
+                        .all(|k| v[*k].is_null() || v[*k] == run["activeAttemptId"])
+                    && [
+                        "context",
+                        "scheduledTaskId",
+                        "linkedSender",
+                        "senderThreadId",
+                        "failure",
+                        "delivery",
+                        "watchEvent",
+                        "workflowStep",
+                    ]
+                    .iter()
+                    .all(|k| v[*k].is_null())
+            }))
+        .then_some(msg)
+    }
+
+    // A visual boundary alone might be an automated notice or a restart.
+    // Check only the single, directly adjacent predecessor. Never infer
+    // continuity from the chosen model, or remember a decision between frames.
+    fn direct_followup(
+        &self,
+        detail: &Value,
+        span: std::ops::RangeInclusive<usize>,
+        env: &str,
+        generation: u64,
+        duplicates: &HashSet<&str>,
+    ) -> Option<()> {
+        let items = rows(detail, "turnItems");
+        let tail = *span.end();
+        let prompt = items.get(tail + 1)?;
+        let previous = (*self.runs.get(s(&items[tail], "runId"))?)?;
+        let rid = s(prompt, "runId");
+        let run = (*self.runs.get(rid)?)?;
+        let msg = self.direct_prompt(prompt, run, duplicates)?;
+        let n = previous["ordinal"].as_u64()?;
+        let next = n.checked_add(1)?;
+        if n == 0
+            || run["ordinal"] != next
+            || run["queueHeld"] != false
+            || run["freshContext"] != false
+            || !run["contextHandoffId"].is_null()
+            || rows(detail, "runs").iter().any(|r| {
+                r["id"] != rid
+                    && (!settled(r)
+                        || r["userMessageId"] == msg["id"]
+                        || r["ordinal"]
+                            .as_u64()
+                            .is_none_or(|o| o > n || o == n && r["id"] != previous["id"]))
+            })
+            || items[..=tail]
+                .iter()
+                .any(|v| v["runId"] == rid || v["ordinal"] == prompt["ordinal"])
+        {
+            return None;
+        }
+
+        // Projection::bind_session leaves the previous session stopped and
+        // rebinds the shared provider thread to this run's initial attempt.
+        let thread = &detail["thread"];
+        let tid = s(thread, "id");
+        let account = s(thread, "providerInstanceId");
+        let native = s(thread, "activeProviderThreadId");
+        let root = s(run, "rootNodeId");
+        let node = (*self.nodes.get(root)?)?;
+        let aid = s(run, "activeAttemptId");
+        let attempt = (*self.by_run.get(rid)?)?;
+        let session = (*self.sessions.get(aid)?)?;
+        let old_session = (*self.sessions.get(s(previous, "activeAttemptId"))?)?;
+        let turn = s(attempt, "providerTurnId");
+        let driver = s(session, "driver");
+        let one = |table: &str, id: &str| {
+            let mut iter = rows(detail, table).iter().filter(|v| v["id"] == id);
+            let row = iter.next()?;
+            (!id.trim().is_empty() && iter.next().is_none()).then_some(row)
+        };
+        let binding = one("providerThreads", native)?;
+        let active = one("providerTurns", turn)?;
+        let running = |v: &Value| {
+            v["status"] == "running"
+                && v.get("completedAt") == Some(&Value::Null)
+                && v["providerThreadId"] == native
+                && !s(v, "startedAt").trim().is_empty()
+        };
+        if ![run, attempt, node, active].into_iter().all(running)
+            || run["threadId"] != tid
+            || run["modelSelection"]["instanceId"] != account
+            || ![run, attempt, session, binding]
+                .into_iter()
+                .all(|v| v["providerInstanceId"] == account)
+            || attempt["id"] != aid
+            || self.attempts.get(aid)?.is_none()
+            || attempt["attemptOrdinal"] != 1
+            || attempt["reason"] != "initial"
+            || attempt["rootNodeId"] != root
+            || node["threadId"] != tid
+            || node["runId"] != rid
+            || node["kind"] != "root_turn"
+            || node["rootNodeId"] != root
+            || !node["parentNodeId"].is_null()
+            || !node["runtimeRequestId"].is_null()
+            || node["providerTurnId"] != turn
+            || active["runAttemptId"] != aid
+            || active["nodeId"] != root
+            || active["ordinal"] != next
+            || session["status"] != "running"
+            || driver.trim().is_empty()
+            || old_session["driver"] != driver
+            || binding["appThreadId"] != tid
+            || binding["driver"] != driver
+            || binding["providerSessionId"] != aid
+            || binding["status"] != "active"
+            || binding["lastRunOrdinal"] != next
+        {
+            return None;
+        }
+
+        let current = |v: &Value| v.get("generation").is_none_or(|id| id == generation);
+        let local = |v: &Value| {
+            v.get("threadId").is_none_or(|id| id == tid)
+                && v.get("sourceThreadId").is_none_or(|id| id == tid)
+                && v.get("environmentId").is_none_or(|id| id == env)
+                && v.get("projectId")
+                    .is_none_or(|id| id == &thread["projectId"])
+                && current(v)
+                && v.get("providerInstanceId").is_none_or(|id| id == account)
+                && v["context"]["guest"].is_null()
+        };
+        for v in &items[span] {
+            let message = (*self.messages.get(s(v, "messageId"))?)?;
+            if !current(v) || !current(message) {
+                return None;
+            }
+        }
+        (thread["lineage"]["workflowStep"] != true
+            && thread["lineage"]["sideChat"] != true
+            && [
+                detail,
+                thread,
+                previous,
+                old_session,
+                prompt,
+                msg,
+                run,
+                node,
+                attempt,
+                session,
+                binding,
+                active,
+            ]
+            .into_iter()
+            .all(local)
+            && items[tail + 2..].iter().all(|v| {
+                v["runId"] == rid
+                    && local(v)
+                    && v["ordinal"] != prompt["ordinal"]
+                    && !matches!(s(v, "type"), "" | "user_message" | "notification")
+            }))
+        .then_some(())
+    }
+
     fn previous(
         &self,
         detail: &Value,
@@ -254,7 +464,7 @@ pub(super) fn targets(
     let mut evidence = None;
     for (key, index) in last {
         // Do not shorten a stream, a legacy response, or an uncertain tail.
-        let recovered = if !working
+        let recovered = if (!working || index + 2 == live_from)
             && index > 0
             && matches!(key, Response::Run(_))
             && items[index]["streaming"] == false
@@ -262,9 +472,21 @@ pub(super) fn targets(
                 .as_str()
                 .is_some_and(|t| t.trim().is_empty())
         {
-            evidence
-                .get_or_insert_with(|| Evidence::new(detail))
+            let proof = evidence.get_or_insert_with(|| Evidence::new(detail));
+            proof
                 .previous(detail, environment, index, &duplicates)
+                .filter(|&(source, _)| {
+                    !working
+                        || proof
+                            .direct_followup(
+                                detail,
+                                source..=index,
+                                environment,
+                                generation,
+                                &duplicates,
+                            )
+                            .is_some()
+                })
         } else {
             None
         };

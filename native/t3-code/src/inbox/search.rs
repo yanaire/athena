@@ -291,7 +291,7 @@ impl App {
         } else {
             Vec::new()
         };
-        let selected = self.update_search(field, &list, press, scope);
+        let mut choice = self.update_search(field, &list, press, scope);
         if list.is_empty() {
             let env = s(&self.config["environment"], "environmentId");
             // A newer list may keep verified hits, but it cannot prove an older
@@ -315,20 +315,18 @@ impl App {
         }
         // Use one order for paint and activation. Never open during layout:
         // a focus change or a second response must not cause a second switch.
-        let mut choice = selected.map(|index| (index, false));
         for (i, hit) in list.iter().enumerate() {
-            if let Some(pointer) = self.search_hit(ui, hit) {
+            if self.search_hit(ui, hit) {
                 if choice.is_some() {
                     self.inbox.search.ready = false;
                 }
-                choice = Some((i, pointer));
+                choice = Some(i);
             }
         }
-        if let Some((i, pointer)) = choice
-            && self.open_search_row(ui.ctx(), &list[i])
-            && pointer
-        {
-            self.skip_clicked_reveal();
+        // A result click locates a row only in search. Like Enter, leave
+        // the ordinary list's one-shot reveal pending until search ends.
+        if let Some(i) = choice {
+            self.open_search_row(ui.ctx(), &list[i]);
         }
         true
     }
@@ -433,7 +431,7 @@ impl App {
         (stable && current.is_some() && press == Some(Key::Enter)).then_some(next)
     }
 
-    fn search_hit(&mut self, ui: &mut Ui, hit: &projects::Hit) -> Option<bool> {
+    fn search_hit(&mut self, ui: &mut Ui, hit: &projects::Hit) -> bool {
         let row = &hit.row;
         // Scope server rows away from the ordinary list as well: closing a
         // query during a held press must not activate a reused row id.
@@ -451,7 +449,7 @@ impl App {
             .push_id(id, |ui| self.paint_list_row(ui, row, false))
             .inner;
         if hit.receipt_changed {
-            return None;
+            return false;
         }
         let activate = self.inbox.search.activate_hit(&r);
         if !hit.local && (!r.secondary_clicked() || activate) {
@@ -460,10 +458,10 @@ impl App {
             }
             r.context_menu(|ui| self.inbox_menu(ui, row, true));
         }
-        (activate && r.clicked()).then(|| r.clicked_by(egui::PointerButton::Primary))
+        activate && r.clicked()
     }
 
-    fn open_search_row(&mut self, ctx: &Context, hit: &projects::Hit) -> bool {
+    fn open_search_row(&mut self, ctx: &Context, hit: &projects::Hit) {
         let row = &hit.row;
         let thread = s(row, "id");
         let verified = if hit.local {
@@ -486,9 +484,8 @@ impl App {
             && let Some((project, thread)) = self.validated_destination(row)
         {
             self.switch(project, thread);
-            return true;
+            self.defer_search_reveal();
         }
-        false
     }
 }
 

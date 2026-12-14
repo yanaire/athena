@@ -339,15 +339,22 @@ impl Inbox {
                                 .desired_width((ui.available_width() - trailing - 1.).max(1.))
                                 .frame(false),
                         );
-                        let clear = trailing > 0.
-                            && action(
+                        let clear = (trailing > 0.).then(|| {
+                            action(
                                 ui,
                                 Glyph::Standard(Icon::Close),
                                 "clear-search",
                                 tr("Clear thread search", "검색 지우기"),
                             )
                             .on_hover_text(tr("Clear thread search", "검색 지우기"))
-                            .clicked();
+                        });
+                        if searching && !archived {
+                            self.reveal.search_control(&r);
+                            if let Some(clear) = &clear {
+                                self.reveal.search_control(clear);
+                            }
+                        }
+                        let clear = clear.is_some_and(|button| button.clicked());
                         (r, clear)
                     },
                 )
