@@ -1,5 +1,7 @@
 use super::*;
 
+mod entry;
+
 impl Menu {
     pub(super) fn draw(
         &mut self,
@@ -40,8 +42,8 @@ impl Menu {
                         Phase::Ready(rows) => rows,
                     };
                     ui.weak(tr(
-                        "Files · ↑↓ to select · Esc to dismiss",
-                        "파일 · ↑↓로 선택 · Esc로 닫기",
+                        "Files and folders · ↑↓ to select · Esc to dismiss",
+                        "파일 및 폴더 · ↑↓로 선택 · Esc로 닫기",
                     ));
                     if let Action::Move(next) = action {
                         let n = items.len();
@@ -63,22 +65,8 @@ impl Menu {
                         .show(ui, |ui| {
                             for (i, entry) in items.iter().enumerate() {
                                 let selected = self.selected == Some(i);
-                                let title = if entry.directory {
-                                    format!("{}/", entry.path)
-                                } else {
-                                    entry.path.clone()
-                                };
                                 let row = ui
-                                    .push_id(&entry.path, |ui| {
-                                        ui.add(
-                                            egui::Button::selectable(
-                                                selected,
-                                                RichText::new(title).size(12.),
-                                            )
-                                            .wrap()
-                                            .min_size(egui::vec2(ui.available_width(), 28.)),
-                                        )
-                                    })
+                                    .push_id(&entry.path, |ui| entry::show(ui, entry, selected))
                                     .inner;
                                 let rect = row.interact_rect;
                                 let shown = rect.is_positive()

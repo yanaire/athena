@@ -393,3 +393,69 @@ fn loading_popup_grows_to_fit_three_hits_and_shrinks_for_one() {
     }
     assert!(heights[1] > heights[0]);
 }
+
+#[test]
+fn folders_and_matching_basenames_keep_the_original_result() {
+    for pick in 0..3 {
+        let mut s = Field::new();
+        s.frame(vec![Event::Text("검토 🔍 @lib".into())]);
+        s.settle();
+        s.commands.paths.receive(
+            1,
+            s.owner,
+            Some(&json!({"entries":[
+                {"path":"src/lib.rs","kind":"file"},
+                {"path":"tests/lib.rs","kind":"file"},
+                {"path":"src/lib","kind":"directory"}
+            ]})),
+        );
+        s.settle();
+        assert_eq!(s.menu().visible.len(), 3);
+        let top = s.menu().visible[0].1.top();
+        for (index, rect) in &s.menu().visible {
+            assert!((rect.top() - top - *index as f32 * 28.).abs() < 1.0);
+        }
+        let pos = s.menu().visible[pick].1.right_center() - egui::vec2(8., 0.);
+        s.frame(click(pos, true));
+        s.frame(click(pos, false));
+        s.settle();
+        let path = [
+            "[lib.rs](src/lib.rs)",
+            "[lib.rs](tests/lib.rs)",
+            "[lib](src/lib)",
+        ][pick];
+        assert_eq!(s.text, format!("검토 🔍 {path} "));
+        assert_eq!(s.queries, ["lib"]);
+        assert!(s.commands.paths.menu.is_none());
+    }
+}
+
+#[test]
+fn very_long_parent_does_not_push_the_pick_target_out_of_the_menu() {
+    let path = format!("src/{}main.rs", "module/".repeat(280));
+    let mut s = Field::new();
+    s.frame(vec![Event::Text("@main".into())]);
+    s.settle();
+    s.commands.paths.receive(
+        1,
+        s.owner,
+        Some(&json!({"entries":[
+            {"kind":"file","path":path},
+            {"kind":"file","path":"test/main.rs"}
+        ]})),
+    );
+    s.settle();
+    assert_eq!(s.menu().visible.len(), 2);
+    let root = s.menu().visible[0].1;
+    assert!(root.height() <= 29.);
+    // No implicit selection just because the result is now visible.
+    s.press(Key::Enter);
+    assert_eq!(s.text, "@main");
+    s.press(Key::ArrowDown);
+    s.settle();
+    s.press(Key::Tab);
+    s.settle();
+    assert_eq!(s.text, format!("[main.rs]({path}) "));
+    assert_eq!(s.queries, ["main"]);
+    assert!(s.commands.paths.menu.is_none());
+}
