@@ -7,6 +7,10 @@ use egui::{Event, Id, Rect, text_edit::TextEditOutput};
 use std::time::Duration;
 
 mod markdown;
+
+pub(super) fn terminal_file(text: &str) -> bool {
+    markdown::terminal_file(text)
+}
 mod popup;
 #[cfg(test)]
 mod tests;

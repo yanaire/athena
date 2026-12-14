@@ -138,3 +138,67 @@ fn link(path: &str) -> String {
     out.push(')');
     out
 }
+
+// The composer recognizes a file token only before whitespace. Compare
+// the terminal literal with our own serializer; never resolve a path, open
+// a link, or reinterpret percent-escapes from recalled text.
+pub(super) fn terminal_file(text: &str) -> bool {
+    if text.len() > 8192 {
+        return false;
+    }
+    let Some(token) = text.rsplit(whitespace).next() else {
+        return false;
+    };
+    let prefix = &text[..text.len() - token.len()];
+    if prefix.contains(['[', ']', '\x60', '\r', '\n', '\\', '<', '>'])
+        || prefix.starts_with(['#', '~'])
+    {
+        return false;
+    }
+    let simple = |path: &str| {
+        safe(path)
+            && path.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '가'..='힣')
+            })
+            && path
+                .rsplit('/')
+                .next()
+                .and_then(|name| name.rsplit_once('.'))
+                .is_some_and(|(stem, ext)| {
+                    !stem.is_empty()
+                        && !ext.is_empty()
+                        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+    };
+    if let Some(path) = token.strip_prefix('@') {
+        return simple(path);
+    }
+    // Accept balanced emphasis and sentence punctuation from
+    // composerInlineTokens.ts. Leave the delimiters in the draft.
+    let wrap = ["~~", "**", "*"]
+        .into_iter()
+        .find(|s| token.starts_with(s))
+        .unwrap_or("");
+    let source = &token[wrap.len()..];
+    let Some((label, rest)) = source.strip_prefix('[').and_then(|s| s.split_once("](")) else {
+        return false;
+    };
+    let Some((target, tail)) = rest.split_once(')') else {
+        return false;
+    };
+    if label.is_empty()
+        || label.len() > 512
+        || !tail
+            .strip_prefix(wrap)
+            .is_some_and(|s| s.chars().all(|c| ".,!?;:)".contains(c)))
+    {
+        return false;
+    }
+    // A Hangul basename can be percent-encoded in the destination.
+    // Compare its encoded spelling instead of decoding arbitrary input.
+    let parent = target
+        .rsplit_once('/')
+        .map_or("", |(p, _)| &target[..p.len() + 1]);
+    let candidate = format!("{parent}{}", label.replace("\\_", "_"));
+    simple(&candidate) && source[..source.len() - tail.len()] == link(&candidate)
+}

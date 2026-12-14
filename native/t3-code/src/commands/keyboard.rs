@@ -9,6 +9,7 @@ use serde_json::Value;
 #[derive(Default)]
 pub(crate) struct Recall {
     history: History,
+    restored_file_space: bool,
     first: bool,
     last: bool,
 }
@@ -19,6 +20,7 @@ impl Recall {
     pub fn observe(&mut self, output: &egui::text_edit::TextEditOutput) {
         if output.response.changed() {
             self.history.reset();
+            self.restored_file_space = false;
         }
         let row = output
             .cursor_range
@@ -71,9 +73,27 @@ impl Recall {
             Some(Key::ArrowDown) if self.last => (Key::ArrowDown, Direction::Forward),
             _ => return false,
         };
-        let Step::Replace(text) = self.history.step(direction, thread, draft, rows) else {
+        // Shared history retains the sent, trimmed text. Undo only our own
+        // visible separator when comparing the current prompt to that row.
+        let current = if self.restored_file_space {
+            match draft.strip_suffix(' ') {
+                Some(previous) if self.history.eligible(thread, previous) => previous,
+                _ => {
+                    self.history.reset();
+                    self.restored_file_space = false;
+                    draft.as_str()
+                }
+            }
+        } else {
+            draft.as_str()
+        };
+        let Step::Replace(mut text) = self.history.step(direction, thread, current, rows) else {
             return false;
         };
+        self.restored_file_space = super::path_completion::terminal_file(&text);
+        if self.restored_file_space {
+            text.push(' ');
+        }
         take_press(ctx, id, key, |m| m == Modifiers::NONE);
         ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         replace_draft(ctx, id, draft, text);
@@ -668,6 +688,92 @@ mod tests {
             assert_eq!(editor.frame(vec![press()], mode), (false, false));
             assert_eq!(editor.text, "직접 입력");
             assert!(!editor.dismissed);
+        }
+    }
+
+    #[test]
+    fn recall_keeps_a_file_separated_until_real_typing() {
+        let mut e = editor_with_history();
+        e.rows[2]["item"]["text"] = serde_json::json!("검토 [lib.rs](src/lib.rs)");
+        let go = |e: &mut Editor, k| {
+            assert_eq!(
+                e.frame(
+                    vec![
+                        key(k, Modifiers::NONE, true),
+                        key(k, Modifiers::NONE, false)
+                    ],
+                    SendShortcut::Enter
+                ),
+                (false, false)
+            );
+        };
+        go(&mut e, Key::ArrowUp);
+        assert_eq!(e.text, "검토 [lib.rs](src/lib.rs) ");
+        go(&mut e, Key::ArrowUp);
+        assert_eq!(e.text, "둘째\n세 번째");
+        go(&mut e, Key::ArrowDown);
+        assert_eq!(e.text, "검토 [lib.rs](src/lib.rs) ");
+        go(&mut e, Key::ArrowDown);
+        assert!(e.text.is_empty());
+        go(&mut e, Key::ArrowUp);
+        assert_eq!(
+            e.frame(vec![Event::Text("수정".into())], SendShortcut::Enter),
+            (false, false)
+        );
+        go(&mut e, Key::ArrowUp);
+        go(&mut e, Key::ArrowDown);
+        assert_eq!(e.text, "검토 [lib.rs](src/lib.rs) 수정");
+    }
+
+    #[test]
+    fn history_only_recognizes_the_canonical_single_relative_file_tail() {
+        for (prompt, matched) in [
+            ("Read [main.rs](main.rs)", true),
+            (r"Check [file\_one.rs](src/file_one.rs)", true),
+            ("[lib.rs](src/lib.rs)", true),
+            ("[lib.rs](src/other.rs)", false),
+            ("[lib.rs](../../lib.rs)", false),
+            ("[lib.rs](./src/lib.rs)", false),
+            ("[lib.rs](src/lib.rs#L2)", false),
+            ("[lib.rs](https://example.invalid/src/lib.rs)", false),
+            ("[lib.rs](src%23/lib.rs)", false),
+            ("[\u{1f605}.rs](src/emoji.rs)", false),
+            ("![cat.png](file/cat.png)", false),
+            ("[src](src)", false),
+            ("look @lib.rs", true),
+            ("look at @AGENTS.md", true),
+            ("확인 @문서/설명.md", true),
+            ("[한글.md](src/%ED%95%9C%EA%B8%80.md)", true),
+            ("Check **[a.md](a.md)**", true),
+            ("Check *[a.md](a.md)*", true),
+            ("Check ~~[a.md](a.md)~~", true),
+            ("Look at [package.json](package.json).", true),
+            ("Check \x60[lib.rs](src/lib.rs)\x60", false),
+            ("@../../lib.rs", false),
+            ("@username", false),
+            ("name@test.rs", false),
+            ("@[doc.md](doc.md)", false),
+            ("~~[lib.rs](src/lib.rs)", false),
+            ("Example:\n[lib.rs](src/lib.rs)", false),
+            ("[lib.rs](src/lib.rs).", true),
+        ] {
+            let mut e = editor_with_history();
+            e.rows[2]["item"]["text"] = serde_json::json!(prompt);
+            let k = Key::ArrowUp;
+            assert_eq!(
+                e.frame(
+                    vec![
+                        key(k, Modifiers::NONE, true),
+                        key(k, Modifiers::NONE, false)
+                    ],
+                    SendShortcut::Enter
+                ),
+                (false, false)
+            );
+            assert_eq!(
+                e.text,
+                format!("{prompt}{}", if matched { " " } else { "" })
+            );
         }
     }
 }
